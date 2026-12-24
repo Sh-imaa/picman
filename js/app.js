@@ -2,6 +2,8 @@ import * as N from './notan.js';
 import * as C from './collage.js';
 import * as store from './store.js';
 import { askCrop } from './crop.js';
+import * as S from './sign.js';
+import { setupStudy } from './study.js';
 
 const $ = id => document.getElementById(id);
 const FULL = 2400;     // longest side kept and exported, in pixels
@@ -16,6 +18,7 @@ const memo = {
 // ---- Messages ----
 
 let toastTimer;
+$('toast-text').onclick = () => { $('toast').hidden = true; };
 function toast(text, action, onAction) {
   $('toast-text').textContent = text;
   $('toast-action').hidden = !action;
@@ -102,7 +105,7 @@ const stamp = () => {
 
 // ---- Saving as you go ----
 
-const notan = { p: null, blob: null, src: null, gray: null, smooth: null, hist: null, fresh: new Map(), original: false };
+const notan = { p: null, blob: null, src: null, gray: null, map: null, shape: null, hist: null, fresh: new Map(), original: false, signing: false };
 const collage = { p: null, img: new Map(), blobs: new Map(), fresh: new Map(), sel: null, swapping: false, guides: null, tab: 'layout' };
 const editors = { notan, collage };
 const timers = {};
@@ -121,7 +124,7 @@ function save(type) {
   if (!ed.p) return queue;
   ed.p.updated = Date.now();
   const copy = structuredClone(ed.p), fresh = ed.fresh;
-  const picture = type === 'notan' ? paintedNotan() : C.render(copy, 360, (img => t => img.get(t.photo))(collage.img));
+  const picture = ed.picture ? ed.picture() : type === 'notan' ? paintedNotan() : renderCollage(copy, 360, (img => t => img.get(t.photo))(collage.img));
   queue = queue.then(async () => {
     const photos = [...fresh];
     // Making a thumbnail can take a second. Store the work first, with the last
@@ -145,7 +148,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) flush
 // ---- Notan ----
 
 const INKS = [
-  ['Black', '#111111', '#ffffff'], ['Sumi', '#26221e', '#f0e7d6'], ['Indigo', '#1b2a49', '#e9eef4'],
+  ['Black', '#000000', '#ffffff'], ['Sumi', '#26221e', '#f0e7d6'], ['Indigo', '#1b2a49', '#e9eef4'],
   ['Sepia', '#432818', '#f3dfc1'], ['Pine', '#16352c', '#e6e6cf'], ['Plum', '#451a34', '#f5dfe0'],
 ];
 const cutInputs = [...$('n-cuts').querySelectorAll('input')];
@@ -162,7 +165,7 @@ for (const [name, dark, light] of INKS) {
 async function openNotan(p, blob, isNew) {
   const src = await toCanvas(blob, PREVIEW);
   await flush();
-  Object.assign(notan, { p, blob, src, gray: N.toGray(src), original: false, fresh: new Map(isNew ? [[p.photo, blob]] : []) });
+  Object.assign(notan, { p, blob, src, gray: N.toGray(src, p), original: false, signing: false, fresh: new Map(isNew ? [[p.photo, blob]] : []) });
   smoothNotan();
   memo.set('notan', p.id);
   $('n-empty').hidden = true;
@@ -170,24 +173,40 @@ async function openNotan(p, blob, isNew) {
   drawNotan();
 }
 
-function smoothNotan() {
-  const { p, src, gray } = notan;
-  notan.smooth = N.smooth(gray, src.width, src.height, p.simplify);
-  notan.hist = N.histogram(notan.smooth);
-  if (p.auto) p.cuts = N.autoCuts(notan.hist, p.tones);
+// "quick" is for while a finger is on a slider: half size, so phones keep up.
+const quarter = ({ px, w, h }) => ({ px: N.half(px, w, h), w: w >> 1, h: h >> 1 });
+
+function smoothNotan(quick) {
+  const { p, src, gray } = notan, full = { px: gray, w: src.width, h: src.height };
+  const { px, w, h } = quick && Math.max(full.w, full.h) > 700 ? quarter(full) : full;
+  notan.map = { px: N.smooth(px, w, h, p), w, h };
+  notan.hist = N.histogram(notan.map.px);
+  if (p.auto) p.cuts = N.autoCuts(notan.hist, p);
+  shapeNotan();
 }
 
-function setNotan(change) {
-  Object.assign(notan.p, change);
-  if ('simplify' in change || change.auto) smoothNotan();
+function shapeNotan(quick) {
+  const { p, map } = notan, { px, w, h } = quick && !N.isOld(p) && Math.max(map.w, map.h) > 700 ? quarter(map) : map;
+  notan.shape = { px: N.shapes(px, w, h, p), w, h };
+}
+
+function setNotan(change, quick) {
+  const { p, src } = notan, old = N.isOld(p);
+  Object.assign(p, change);
+  // Moving Detail brings work from before that slider to the new look.
+  if (old && 'detail' in change) notan.gray = N.toGray(src, p);
+  if (change.auto) p.cuts = N.autoCuts(notan.hist, p);
+  if ('detail' in change) smoothNotan(quick);
+  else if ('cuts' in change || change.auto) shapeNotan(quick);
   notan.original = false;
   drawNotan();
   changed('notan');
 }
 
 function paintedNotan() {
-  const c = document.createElement('canvas');
-  N.paint(c, notan.smooth, notan.src.width, notan.src.height, notan.p);
+  const c = document.createElement('canvas'), { px, w, h } = notan.shape;
+  N.paint(c, px, w, h, notan.p);
+  S.drawSign(c.getContext('2d'), notan.p.sign, c.width, c.height);
   return c;
 }
 
@@ -199,7 +218,14 @@ function drawNotan() {
     canvas.width = src.width;
     canvas.height = src.height;
     canvas.getContext('2d').drawImage(src, 0, 0);
-  } else N.paint(canvas, notan.smooth, src.width, src.height, p);
+  } else {
+    N.paint(canvas, notan.shape.px, notan.shape.w, notan.shape.h, p);
+    S.drawSign(canvas.getContext('2d'), p.sign, canvas.width, canvas.height);
+    drawSignFrame();
+  }
+  $('n-main').classList.toggle('off', notan.signing);
+  notanSign.el.classList.toggle('off', !notan.signing);
+  if (p.sign) notanSign.show(p.sign);
 
   cutInputs.forEach((el, i) => {
     el.hidden = i >= p.cuts.length;
@@ -209,7 +235,7 @@ function drawNotan() {
   press($('n-auto'), p.auto);
   press($('n-invert'), p.invert);
   press($('n-original'), notan.original);
-  $('n-simplify').value = p.simplify;
+  $('n-detail').value = p.detail ?? 100 - p.simplify;
   $('n-dark').value = p.dark;
   $('n-light').value = p.light;
   [...$('n-inks').children].forEach((b, i) => press(b, INKS[i][1] === p.dark && INKS[i][2] === p.light));
@@ -235,40 +261,45 @@ cutInputs.forEach((el, i) => el.addEventListener('input', () => {
   const cuts = [...notan.p.cuts], GAP = 6;
   const lo = i ? cuts[i - 1] + GAP : 1, hi = i < cuts.length - 1 ? cuts[i + 1] - GAP : 255;
   cuts[i] = Math.max(lo, Math.min(hi, +el.value));
-  setNotan({ cuts, auto: false });
+  setNotan({ cuts, auto: false }, true);
 }));
+$('n-cuts').onchange = () => setNotan({ cuts: notan.p.cuts });
 for (const b of $('n-tones').children) b.onclick = () => setNotan({ tones: +b.dataset.v, auto: true });
 $('n-auto').onclick = () => setNotan({ auto: true });
 $('n-invert').onclick = () => setNotan({ invert: !notan.p.invert });
-$('n-simplify').oninput = e => setNotan({ simplify: +e.target.value });
+$('n-detail').oninput = e => setNotan({ detail: +e.target.value }, true);
+$('n-detail').onchange = e => setNotan({ detail: +e.target.value });
 $('n-dark').oninput = e => setNotan({ dark: e.target.value });
 $('n-light').oninput = e => setNotan({ light: e.target.value });
 $('n-original').onclick = () => { notan.original = !notan.original; drawNotan(); };
 $('n-first').onclick = $('n-new').onclick = () => $('f-notan').click();
 
-async function fullNotan() {
-  const p = structuredClone(notan.p), src = await toCanvas(notan.blob, FULL);
-  const { width: w, height: h } = src;
-  N.paint(src, N.smooth(N.toGray(src), w, h, p.simplify), w, h, p);
+async function fullNotan(sign) {
+  const p = structuredClone(notan.p), { px, w, h } = notan.shape, src = await toCanvas(notan.blob, FULL);
+  const { width: W, height: H } = src;
+  if (N.isOld(p)) N.paint(src, N.shapes(N.smooth(N.toGray(src, p), W, H, p), W, H, p), W, H, p);
+  else N.paint(src, px, w, h, p, W, H); // the very shapes on screen, drawn larger
+  await S.loadFonts();
+  S.drawSign(src.getContext('2d'), sign, W, H);
   return toBlob(src, 'image/png');
 }
 
 pick('f-notan', ([file]) => job('Could not open that photo.', async () => {
   const blob = await importPhoto(file), old = notan.p;
+  const { tones, detail, dark, light } = old && !N.isOld(old) ? old : { tones: 2, detail: 70, dark: INKS[0][1], light: INKS[0][2] };
   await openNotan({
-    id: newId(), type: 'notan', photo: newId(), tones: old?.tones || 2, cuts: [], auto: true,
-    simplify: old?.simplify ?? 20, invert: false, dark: old?.dark || INKS[0][1], light: old?.light || INKS[0][2],
+    id: newId(), type: 'notan', photo: newId(), tones, cuts: [], auto: true, detail, invert: false, dark, light, sign: null,
   }, blob, true);
   save('notan');
   navigator.storage?.persist?.();
 }));
 
 $('n-save').onclick = () => job('Could not make the picture.', async () =>
-  deliver(await fullNotan(), `notan-${stamp()}.png`));
+  deliver(await fullNotan(notan.p.sign), `notan-${stamp()}.png`));
 
 $('n-collage').onclick = () => job('Could not add it to the collage.', async () => {
   if (collage.p?.tiles.length >= C.MAX_TILES) return toast(`The collage is full (${C.MAX_TILES} photos).`);
-  await addTiles([await fullNotan()]);
+  await addTiles([await fullNotan()]); // unsigned, so the collage is signed only once
   show('collage');
 });
 
@@ -292,18 +323,18 @@ const canvas = $('c-canvas');
 const ctx2d = canvas.getContext('2d');
 const previewOf = tile => collage.img.get(tile.photo);
 
-// The selection is null, or { kind: 'tile' | 'text', i }.
-const item = (sel = collage.sel) => sel && collage.p[sel.kind === 'text' ? 'texts' : 'tiles'][sel.i];
-const loose = sel => !!sel && (sel.kind === 'text' || collage.p.mode === 'free');
-const rectOf = (sel, W = canvas.width, H = canvas.height) => (sel.kind === 'text'
-  ? C.boxRect(C.textBox(ctx2d, item(sel)), W, H) : C.tileRect(collage.p, sel.i, W, H));
+// The selection is null, { kind: 'tile' | 'text', i } or { kind: 'sign' }.
+const item = (sel = collage.sel) => sel && (sel.kind === 'sign' ? collage.p.sign : collage.p[sel.kind === 'text' ? 'texts' : 'tiles'][sel.i]);
+const loose = sel => !!sel && (sel.kind !== 'tile' || collage.p.mode === 'free');
+const rectOf = (sel, W = canvas.width, H = canvas.height) => (sel.kind !== 'tile'
+  ? C.boxRect(sel.kind === 'sign' ? S.signBox(item(sel)) : C.textBox(ctx2d, item(sel)), W, H) : C.tileRect(collage.p, sel.i, W, H));
 
 async function addTiles(blobs) {
   const ready = [];
   for (const blob of blobs) ready.push([newId(), blob, await toCanvas(blob, PREVIEW)]);
   if (!collage.p) {
     collage.fresh = new Map();
-    collage.p = { id: newId(), type: 'collage', mode: 'grid', layout: 0, shape: '1:1', gap: 25, round: 0, bg: '#ffffff', out: { ...C.WHOLE }, tiles: [], texts: [] };
+    collage.p = { id: newId(), type: 'collage', mode: 'grid', layout: 0, shape: '1:1', gap: 25, round: 0, bg: '#ffffff', out: { ...C.WHOLE }, tiles: [], texts: [], sign: null };
   }
   const { p } = collage;
   ready.forEach(([photo, blob, img], i) => {
@@ -394,6 +425,7 @@ function drawCollage() {
     canvas.style.height = h + 'px';
     if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H; }
     C.drawAll(ctx2d, p, W, H, previewOf);
+    S.drawSign(ctx2d, p.sign, W, H);
     if (sel) drawSelection(dpr);
     if (collage.guides) drawGuides(dpr);
   }
@@ -413,9 +445,12 @@ function handles(r, dpr) {
   return out;
 }
 
+// Where the selection frame and its handles go.
+const frameFor = (sel, dpr) => (sel.kind === 'sign' ? S.frameOf(rectOf(sel), dpr) : rectOf(sel));
+
 function drawSelection(dpr) {
-  const r = rectOf(collage.sel), free = loose(collage.sel), inset = free ? 0 : 3 * dpr;
-  for (const [colour, width] of [['#ffffff', 5], ['#2447e6', 2.5]]) {
+  const r = frameFor(collage.sel, dpr), free = loose(collage.sel), inset = free ? 0 : 3 * dpr;
+  for (const [colour, width] of [['#ffffff', 5], ['#161616', 2.5]]) {
     ctx2d.strokeStyle = colour;
     ctx2d.lineWidth = width * dpr;
     ctx2d.strokeRect(r.x + inset, r.y + inset, r.w - 2 * inset, r.h - 2 * inset);
@@ -432,7 +467,7 @@ function drawSelection(dpr) {
 
 function drawGuides(dpr) {
   const { width: W, height: H } = canvas, [xs, ys] = collage.guides;
-  for (const [colour, width] of [['#ffffff', 4], ['#ff2f6d', 2]]) {
+  for (const [colour, width] of [['#ffffff', 4], ['#e0391f', 2]]) {
     ctx2d.fillStyle = colour;
     const t = width * dpr, inside = (v, max) => Math.min(max - t, Math.max(0, v - t / 2));
     for (const x of xs) ctx2d.fillRect(inside(x, W), 0, t, H);
@@ -446,6 +481,8 @@ function drawControls() {
   off('c-main', !!sel);
   off('c-tile', sel?.kind !== 'tile');
   off('c-words', sel?.kind !== 'text');
+  collageSign.el.classList.toggle('off', sel?.kind !== 'sign');
+  if (p.sign) collageSign.show(p.sign);
 
   for (const b of $('c-tabs').children) press(b, b.dataset.v === tab);
   for (const el of document.querySelectorAll('[data-tab]')) el.classList.toggle('off', el.dataset.tab !== tab || !!sel);
@@ -528,9 +565,10 @@ const spread = () => {
 };
 const within = (pt, r, m = 0) => pt.x >= r.x - m && pt.x <= r.x + r.w + m && pt.y >= r.y - m && pt.y <= r.y + r.h + m;
 
-// Topmost thing under the finger: text first, then photos from front to back.
+// Topmost thing under the finger: signature and text first, then photos from front to back.
 function hitTest(pt) {
   const { p } = collage, slack = 8 * (devicePixelRatio || 1);
+  if (p.sign && within(pt, rectOf({ kind: 'sign' }), slack)) return { kind: 'sign' };
   for (let i = p.texts.length - 1; i >= 0; i--) if (within(pt, rectOf({ kind: 'text', i }), slack)) return { kind: 'text', i };
   for (let i = p.tiles.length - 1; i >= 0; i--) if (within(pt, rectOf({ kind: 'tile', i }))) return { kind: 'tile', i };
   return null;
@@ -549,14 +587,15 @@ function beginDrag(corner = null) {
 
 // Place the selected loose item: centre in canvas pixels, scaled k times its size at the start.
 function place(x, y, k) {
-  const it = item(), box = collage.sel.kind === 'text' ? it : it.box;
+  const it = item(), box = collage.sel.kind === 'tile' ? it.box : it;
   box.cx = Math.min(1, Math.max(0, x / canvas.width));
   box.cy = Math.min(1, Math.max(0, y / canvas.height));
-  if (collage.sel.kind === 'text') it.size = drag.was.size * k;
+  if (collage.sel.kind !== 'tile') it.size = drag.was.size * k;
   else { box.w = drag.was.box.w * k; box.h = drag.was.box.h * k; }
+  if (collage.sel.kind === 'sign') S.keepInside(it, canvas.width, canvas.height);
 }
 function limitScale(k) {
-  const [size, lo, hi] = collage.sel.kind === 'text' ? [drag.was.size, 0.015, 0.6] : [drag.was.box.w, 0.06, 1.5];
+  const [size, lo, hi] = collage.sel.kind === 'sign' ? [drag.was.size, ...S.SIZE] : collage.sel.kind === 'text' ? [drag.was.size, 0.015, 0.6] : [drag.was.box.w, 0.06, 1.5];
   return Math.min(hi / size, Math.max(lo / size, k));
 }
 
@@ -586,7 +625,7 @@ canvas.addEventListener('pointerdown', e => {
   if (!fingers.size) {
     const { sel, p } = collage, dpr = devicePixelRatio || 1;
     if (loose(sel)) {
-      const near = handles(rectOf(sel), dpr).map(c => ({ ...c, d: Math.hypot(c.x - pt.x, c.y - pt.y) })).sort((a, b) => a.d - b.d)[0];
+      const near = handles(frameFor(sel, dpr), dpr).map(c => ({ ...c, d: Math.hypot(c.x - pt.x, c.y - pt.y) })).sort((a, b) => a.d - b.d)[0];
       // On small items the middle must still be free for dragging.
       const r = rectOf(sel);
       if (near.d < Math.max(14 * dpr, Math.min(24 * dpr, Math.min(r.w, r.h) / 3))) corner = near;
@@ -635,7 +674,10 @@ $('c-stage').addEventListener('pointerdown', e => { if (e.target === $('c-stage'
 
 for (const b of $('c-tabs').children) b.onclick = () => { collage.tab = b.dataset.v; drawCollage(); };
 for (const b of $('c-mode').children) b.onclick = () => setMode(b.dataset.v);
-for (const b of $('c-shape').children) b.onclick = () => setCollage({ shape: b.dataset.v, out: { ...C.WHOLE } });
+for (const b of $('c-shape').children) b.onclick = () => {
+  const { sign, shape } = collage.p, to = b.dataset.v;
+  setCollage({ shape: to, out: { ...C.WHOLE }, sign: sign && S.reshape(sign, C.sizeFor(shape, 1000), C.sizeFor(to, 1000)) });
+};
 $('c-gap').oninput = e => setCollage({ gap: +e.target.value });
 $('c-round').oninput = e => setCollage({ round: +e.target.value });
 $('c-bg').oninput = e => setCollage({ bg: e.target.value });
@@ -772,18 +814,72 @@ $('w-remove').onclick = () => {
   changed('collage');
 };
 
+// ---- Signature ----
+
+async function renderCollage(p, long, getImage) {
+  const c = await C.render(p, long, getImage);
+  S.drawSign(c.getContext('2d'), p.sign, c.width, c.height);
+  return c;
+}
+
+function signed() {
+  toast(S.savedMark() ? 'Signed. Tap it to move or change it.'
+    : 'Signed, but this phone could not keep the signature for next time.');
+}
+
+const setSign = change => setCollage({ sign: S.keepInside({ ...collage.p.sign, ...change }, canvas.width, canvas.height) });
+const collageSign = S.signControls(BGS, {
+  set: setSign,
+  change: async () => {
+    const mark = await S.askMark();
+    if (mark) setCollage({ sign: S.swapMark(collage.p.sign, mark, canvas.width, canvas.height) });
+  },
+  remove: () => { select(null); setCollage({ sign: null }); },
+  done: () => select(null),
+});
+$('c-panel').append(collageSign.el);
+$('c-sign').onclick = async () => {
+  if (collage.p.sign) return select({ kind: 'sign' });
+  const mark = await S.getMark();
+  if (!mark) return;
+  setCollage({ sign: S.placeMark(mark, canvas, collage.p.out) });
+  signed();
+};
+
+const signNotan = on => { notan.signing = on; notan.original = false; drawNotan(); };
+const notanSign = S.signControls(BGS, {
+  set: change => setNotan({ sign: S.keepInside({ ...notan.p.sign, ...change }, notan.src.width, notan.src.height) }),
+  change: async () => {
+    const mark = await S.askMark();
+    if (mark) setNotan({ sign: S.swapMark(notan.p.sign, mark, notan.src.width, notan.src.height) });
+  },
+  remove: () => { notan.signing = false; setNotan({ sign: null }); },
+  done: () => signNotan(false),
+});
+$('n-panel').append(notanSign.el);
+$('n-sign').onclick = async () => {
+  if (notan.p.sign) return signNotan(true);
+  const mark = await S.getMark();
+  if (!mark) return;
+  setNotan({ sign: S.placeMark(mark, paintedNotan()) });
+  signed();
+};
+const drawSignFrame = S.signDrag($('n-canvas'), {
+  get: () => (notan.original ? null : notan.p?.sign), selected: () => notan.signing, select: signNotan, moved: () => setNotan({}),
+});
+
 // ---- Final crop, then save ----
 
 $('c-save').onclick = async () => {
   const p = structuredClone(collage.p);
-  const out = await askCrop(await C.render(p, PREVIEW, previewOf), p.out, 'Crop and save', 'Save picture');
+  const out = await askCrop(await renderCollage(p, PREVIEW, previewOf), p.out, 'Crop and save', 'Save picture');
   if (!out) return;
   setCollage({ out });
   await job('Could not make the picture.', async () => {
     const [w, h] = C.sizeFor(p.shape, 1000).map(v => v / 1000);
     // Draw larger when much is cropped away, within what phones can handle.
     const long = Math.min(3600, Math.round(FULL / Math.max(w * out.w, h * out.h)));
-    const all = await C.render(p, long, t => toCanvas(collage.blobs.get(t.photo), FULL));
+    const all = await renderCollage(p, long, t => toCanvas(collage.blobs.get(t.photo), FULL));
     const cut = document.createElement('canvas');
     cut.width = Math.max(1, Math.round(out.w * all.width));
     cut.height = Math.max(1, Math.round(out.h * all.height));
@@ -792,7 +888,15 @@ $('c-save').onclick = async () => {
   });
 };
 
+// ---- Study ----
+
+const study = setupStudy({ FULL, PREVIEW, newId, press, memo, toast, job, toBlob, toCanvas, importPhoto, deliver, stamp, changed, save, flush, pick, swatches, signColours: BGS, signed });
+Object.assign(editors, study.editors);
+S.loadFonts().then(() => { drawNotan(); study.redraw(); });
+
 // ---- Saved ----
+
+const KINDS = { notan: 'Notan', collage: 'Collage', lines: 'Line drawing', compare: 'Comparison' };
 
 let thumbs = [];
 async function drawSaved() {
@@ -801,9 +905,9 @@ async function drawSaved() {
   thumbs.forEach(URL.revokeObjectURL);
   thumbs = [];
   $('s-none').hidden = all.length > 0;
-  $('s-export').disabled = !all.length;
+  $('s-export').disabled = !all.length && !S.savedMark();
   $('s-list').replaceChildren(...all.map(p => {
-    const kind = p.type === 'notan' ? 'Notan' : 'Collage';
+    const kind = KINDS[p.type];
     const when = new Date(p.updated).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
     const li = document.createElement('li'), open = document.createElement('button'), img = new Image();
     img.src = URL.createObjectURL(p.thumb);
@@ -812,17 +916,21 @@ async function drawSaved() {
     open.className = 'open';
     open.ariaLabel = `Open ${kind.toLowerCase()} from ${when}`;
     open.append(img);
-    open.onclick = () => job('Could not open it.', async () => { await openProject(p); show(p.type); });
+    open.onclick = () => job('Could not open it.', async () => {
+      await openProject(p);
+      if (study.editors[p.type]) study.show(p.type);
+      show(study.editors[p.type] ? 'study' : p.type);
+    });
     const meta = document.createElement('div'), label = document.createElement('span'), del = document.createElement('button');
     meta.className = 'meta';
-    label.textContent = `${kind}, ${when}`;
+    label.append(Object.assign(document.createElement('b'), { textContent: kind }), ' ', when);
     del.textContent = 'Delete';
     del.ariaLabel = `Delete ${kind.toLowerCase()} from ${when}`;
     del.onclick = () => {
       if (!confirm(`Delete this ${kind.toLowerCase()}? This cannot be undone.`)) return;
       job('Could not delete it.', async () => {
         await store.remove(p);
-        if (editors[p.type].p?.id === p.id) p.type === 'notan' ? closeNotan() : closeCollage();
+        if (editors[p.type].p?.id === p.id) editors[p.type].close ? editors[p.type].close() : p.type === 'notan' ? closeNotan() : closeCollage();
         await drawSaved();
       });
     };
@@ -841,7 +949,8 @@ function closeNotan() {
 
 async function openProject({ thumb, ...p }) {
   lastThumb.set(p.id, thumb);
-  if (p.type === 'notan') await openNotan(p, await store.photo(p.photo));
+  if (editors[p.type].open) await editors[p.type].open(p);
+  else if (p.type === 'notan') await openNotan(p, await store.photo(p.photo));
   else await openCollage(p);
 }
 
@@ -853,13 +962,14 @@ $('s-export').onclick = () => job('Could not make the backup.', async () => {
 $('s-import').onclick = () => $('f-backup').click();
 pick('f-backup', ([file]) => job('That file is not a Picman backup, or it is damaged. Nothing was changed.', async () => {
   await flush();
-  const count = await store.importAll(file);
+  const { count, signed: signature } = await store.importAll(file);
   for (const type in editors) {
     const id = editors[type].p?.id, p = id && await store.get(id);
     if (p && p.updated > editors[type].p.updated) await openProject(p);
   }
   await drawSaved();
-  toast(count ? `Restored ${count} ${count === 1 ? 'item' : 'items'}.` : 'Everything in that backup is already here.');
+  toast(count ? `Restored ${count} ${count === 1 ? 'item' : 'items'}.`
+    : signature ? 'Restored your signature.' : 'Everything in that backup is already here.');
 }));
 
 // ---- Shell ----

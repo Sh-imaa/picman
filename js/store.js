@@ -1,5 +1,8 @@
 // Everything is kept in IndexedDB on this device.
 // "projects" holds settings and a small thumbnail; "photos" holds the images they use.
+// The signature is small and lives in localStorage; see sign.js.
+
+import { savedMark, keepMark, cleanMark, cleanSign } from './sign.js';
 
 let opening;
 function open() {
@@ -36,7 +39,8 @@ export const put = (project, newPhotos = []) => run('readwrite', (projects, phot
   projects.put(project);
 });
 
-export const photoIds = p => (p.type === 'notan' ? [p.photo] : p.tiles.map(t => t.photo));
+export const photoIds = p => (p.type === 'notan' || p.type === 'lines' ? [p.photo]
+  : p.type === 'compare' ? [p.ref, p.work].filter(Boolean) : p.tiles.map(t => t.photo));
 
 export const remove = project => run('readwrite', (projects, photos) => {
   photoIds(project).forEach(id => photos.delete(id));
@@ -70,7 +74,7 @@ function fromDataURL(url) {
 
 export async function exportAll() {
   const projects = await list();
-  const parts = ['{"app":"picman","version":1,"projects":['];
+  const parts = [`{"app":"picman","version":1,"signature":${JSON.stringify(savedMark())},"projects":[`];
   for (const [i, p] of projects.entries()) {
     const images = {};
     for (const id of photoIds(p)) images[id] = await toDataURL(await photo(id));
@@ -97,14 +101,25 @@ export function clean(p) {
     const tones = Math.round(num(p.tones, 2, 4, 2));
     const cuts = Array.isArray(p.cuts) ? p.cuts.map(c => num(c, 1, 255, 128)).sort((a, b) => a - b) : [];
     const ok = cuts.length === tones - 1;
+    // Work from before the Detail slider keeps "simplify" and its old look.
+    const look = Number.isFinite(p.detail) ? { detail: num(p.detail, 0, 100, 70) } : { simplify: num(p.simplify, 0, 100, 20) };
     return { ...base, photo: String(p.photo), tones, cuts: ok ? cuts : [], auto: !ok || !!p.auto,
-      simplify: num(p.simplify, 0, 100, 20), invert: !!p.invert, dark: hex(p.dark, '#111111'), light: hex(p.light, '#ffffff') };
+      ...look, invert: !!p.invert, dark: hex(p.dark, '#111111'), light: hex(p.light, '#ffffff'), sign: cleanSign(p.sign) };
+  }
+  if (p.type === 'lines') {
+    return { ...base, photo: String(p.photo), detail: num(p.detail, 0, 100, 60), thick: num(p.thick, 0, 100, 45), color: hex(p.color, '#111111'), sign: cleanSign(p.sign) };
+  }
+  if (p.type === 'compare') {
+    const a = p.align;
+    return { ...base, ref: String(p.ref), work: p.work ? String(p.work) : null, // your own work may not be added yet
+      view: ['side', 'fade', 'wipe'].includes(p.view) ? p.view : 'fade', fade: num(p.fade, 0, 100, 50), wipe: num(p.wipe, 0, 100, 50), gray: !!p.gray,
+      align: { x: num(a?.x, -1, 1, 0), y: num(a?.y, -1, 1, 0), scale: num(a?.scale, 0.2, 5, 1), angle: num(a?.angle, -20, 20, 0) }, sign: cleanSign(p.sign) };
   }
   if (p.type === 'collage' && Array.isArray(p.tiles) && p.tiles.length >= 1 && p.tiles.length <= 9) {
     return { ...base, layout: Math.round(num(p.layout, 0, 99, 0)), bg: hex(p.bg, '#ffffff'),
       shape: ['1:1', '4:5', '9:16', '3:2', '16:9'].includes(p.shape) ? p.shape : '1:1',
       gap: num(p.gap, 0, 100, 25), round: num(p.round, 0, 100, 0),
-      mode: p.mode === 'free' && p.tiles.every(t => t.box) ? 'free' : 'grid', out: crop(p.out),
+      mode: p.mode === 'free' && p.tiles.every(t => t.box) ? 'free' : 'grid', out: crop(p.out), sign: cleanSign(p.sign),
       tiles: p.tiles.map(t => ({ photo: String(t.photo), zoom: num(t.zoom, 1, 5, 1), cx: num(t.cx, 0, 1, 0.5), cy: num(t.cy, 0, 1, 0.5),
         crop: crop(t.crop), box: box(t.box) })),
       texts: (Array.isArray(p.texts) ? p.texts : []).filter(t => typeof t?.text === 'string' && t.text.trim()).slice(0, 50).map(t => ({
@@ -116,6 +131,7 @@ export function clean(p) {
 }
 
 // Adds to what is here. If the same project is in both, the newer one stays.
+// A signature already on this device stays too.
 export async function importAll(file) {
   const data = JSON.parse(await file.text());
   if (data?.app !== 'picman' || data.version !== 1 || !Array.isArray(data.projects)) throw new Error('not a backup');
@@ -132,5 +148,6 @@ export async function importAll(file) {
     await put(p, photos);
     count++;
   }
-  return count;
+  const mark = cleanMark(data.signature);
+  return { count, signed: !!mark && !savedMark() && keepMark(mark) };
 }
