@@ -81,10 +81,16 @@ export async function exportAll() {
 }
 
 const num = (v, lo, hi, d) => (Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d);
+const crop = c => {
+  const w = num(c?.w, 0.02, 1, 1), h = num(c?.h, 0.02, 1, 1);
+  return { x: num(c?.x, 0, 1 - w, 0), y: num(c?.y, 0, 1 - h, 0), w, h };
+};
+const box = b => (b ? { cx: num(b.cx, 0, 1, 0.5), cy: num(b.cy, 0, 1, 0.5), w: num(b.w, 0.01, 4, 0.4), h: num(b.h, 0.01, 4, 0.4) } : null);
 const hex = (v, d) => (/^#[0-9a-f]{6}$/i.test(v) ? v : d);
 
 // Rebuild each project field by field, so a damaged file cannot break the app.
-function clean(p) {
+// It also fills in settings that did not exist when older work was saved.
+export function clean(p) {
   if (typeof p.id !== 'string') throw new Error('bad project');
   const base = { id: p.id, type: p.type, updated: num(p.updated, 0, 1e15, 0) };
   if (p.type === 'notan') {
@@ -98,7 +104,13 @@ function clean(p) {
     return { ...base, layout: Math.round(num(p.layout, 0, 99, 0)), bg: hex(p.bg, '#ffffff'),
       shape: ['1:1', '4:5', '9:16', '3:2', '16:9'].includes(p.shape) ? p.shape : '1:1',
       gap: num(p.gap, 0, 100, 25), round: num(p.round, 0, 100, 0),
-      tiles: p.tiles.map(t => ({ photo: String(t.photo), zoom: num(t.zoom, 1, 5, 1), cx: num(t.cx, 0, 1, 0.5), cy: num(t.cy, 0, 1, 0.5) })) };
+      mode: p.mode === 'free' && p.tiles.every(t => t.box) ? 'free' : 'grid', out: crop(p.out),
+      tiles: p.tiles.map(t => ({ photo: String(t.photo), zoom: num(t.zoom, 1, 5, 1), cx: num(t.cx, 0, 1, 0.5), cy: num(t.cy, 0, 1, 0.5),
+        crop: crop(t.crop), box: box(t.box) })),
+      texts: (Array.isArray(p.texts) ? p.texts : []).filter(t => typeof t?.text === 'string' && t.text.trim()).slice(0, 50).map(t => ({
+        text: t.text.slice(0, 300), cx: num(t.cx, 0, 1, 0.5), cy: num(t.cy, 0, 1, 0.5), size: num(t.size, 0.015, 0.6, 0.1),
+        color: hex(t.color, '#ffffff'), label: !!t.label,
+        font: ['modern', 'serif', 'hand', 'poster', 'groovy'].includes(t.font) ? t.font : 'modern' })) };
   }
   throw new Error('bad project');
 }

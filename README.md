@@ -5,7 +5,7 @@ A small photo app that runs in the phone's browser and works offline. No account
 **Open it:** https://sh-imaa.github.io/picman/
 
 - **Notan** turns a photo into 2, 3 or 4 flat tones.
-- **Collage** puts up to 9 photos in one picture.
+- **Collage** puts up to 9 photos and text in one picture, in a grid or placed freely with alignment lines. Each photo can be cropped, and so can the whole picture when you save it.
 - **Saved** keeps your work on the phone, with backup and restore to a JSON file.
 
 ## Install
@@ -19,6 +19,10 @@ Install first, then start working: on iPhone the installed app and Safari keep s
 
 - Photos never leave the phone. Your originals are not changed. Copies inside the app, and pictures you save, are at most 2400 px on the long side.
 - Deleting the app or clearing the browser's site data deletes saved work. Use **Saved > Back up** now and then.
+
+## Fonts
+
+The fonts in `fonts/` are bundled so text works offline. Each is under the SIL Open Font License; the licence files are next to them.
 
 ## Change it
 

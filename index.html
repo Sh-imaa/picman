@@ -6,8 +6,8 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' blob: data:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <title>Picman</title>
 <meta name="description" content="Turn photos into notan studies and make collages, on your phone.">
-<meta name="theme-color" content="#f4f4f4" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#141414" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#171a33" media="(prefers-color-scheme: dark)">
 <meta name="color-scheme" content="light dark">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -19,14 +19,15 @@
 <script type="module" src="js/app.js"></script>
 </head>
 <body>
+<svg hidden><symbol id="i-notan" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor"/></symbol><symbol id="i-collage" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="10" height="18" rx="2"/><rect x="16" y="3" width="5" height="7" rx="1.5"/><rect x="16" y="13" width="5" height="8" rx="1.5"/></symbol><symbol id="i-saved" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h12a1 1 0 0 1 1 1v17l-7-5-7 5V4a1 1 0 0 1 1-1z"/></symbol><symbol id="i-new" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM12 11v6M9 14h6"/></symbol><symbol id="i-photo" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="m4 18 5-5 3 3 4-5 5 5"/></symbol><symbol id="i-text" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 7V4h14v3M12 4v16M9 20h6"/></symbol><symbol id="i-save" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M7 10l5 5 5-5M4 20h16"/></symbol><symbol id="i-eye" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></symbol><symbol id="i-crop" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 2v15h15M2 7h15v15"/></symbol><symbol id="i-swap" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h15l-4-4M20 16H5l4 4"/></symbol><symbol id="i-rotate" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-3-6.2M20 3v5h-5"/></symbol><symbol id="i-trash" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14"/></symbol><symbol id="i-front" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="12" height="12" rx="2" fill="currentColor"/><path d="M19 9h1a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H10a1 1 0 0 1-1-1v-1"/></symbol><symbol id="i-back" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="12" height="12" rx="2" fill="currentColor"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/></symbol><symbol id="i-edit" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m4 20 1-5L16 4l4 4L9 19z"/></symbol><symbol id="i-label" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="20" height="12" rx="4"/><path d="M8 12h8"/></symbol><symbol id="i-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 6 6L20 6"/></symbol></svg>
 <h1 class="sr">Picman</h1>
 
 <main>
   <section id="view-notan" class="view" aria-label="Notan">
     <div class="empty" id="n-empty">
-      <svg class="mark" viewBox="0 0 100 100" aria-hidden="true"><path class="ink" d="M0 0h50v18a32 32 0 0 0 0 64v18H0z"/><path class="ink" d="M50 18a32 32 0 0 1 0 64V63a13 13 0 0 0 0-26z"/><path class="ink" d="M50 37a13 13 0 0 0 0 26z"/></svg>
-      <p>Turn a photo into two, three or four flat tones.</p>
-      <button class="primary" id="n-first">Choose a photo</button>
+      <svg class="mark" viewBox="0 0 100 100" aria-hidden="true"><rect class="blue" width="50" height="100"/><rect class="sun" x="50" width="50" height="100"/><path class="sun" d="M50 18a32 32 0 0 0 0 64z"/><path class="blue" d="M50 18a32 32 0 0 1 0 64z"/><path class="blue" d="M50 37a13 13 0 0 0 0 26z"/><path class="sun" d="M50 37a13 13 0 0 1 0 26z"/></svg>
+      <h2>See the light and dark</h2><p>Turn a photo into two, three or four flat tones.</p>
+      <button class="primary" id="n-first"><svg class="i" aria-hidden="true"><use href="#i-photo"/></svg>Choose a photo</button>
     </div>
     <div class="editor" id="n-editor" hidden>
       <div class="stage"><canvas id="n-canvas" role="img" aria-label="Notan preview"></canvas></div>
@@ -50,10 +51,7 @@
           <input type="color" id="n-dark" aria-label="Dark colour"><input type="color" id="n-light" aria-label="Light colour">
         </div>
         <div class="row actions">
-          <button id="n-new">New</button>
-          <button id="n-original" class="toggle">Original</button>
-          <button id="n-collage">To collage</button>
-          <button id="n-save" class="primary">Save</button>
+          <button id="n-new" class="tool"><svg class="i" aria-hidden="true"><use href="#i-new"/></svg><span>New</span></button><button id="n-original" class="tool"><svg class="i" aria-hidden="true"><use href="#i-eye"/></svg><span>Original</span></button><button id="n-collage" class="tool" aria-label="Add to collage"><svg class="i" aria-hidden="true"><use href="#i-collage"/></svg><span>Collage</span></button><button id="n-save" class="primary"><svg class="i" aria-hidden="true"><use href="#i-save"/></svg>Save</button>
         </div>
       </div>
     </div>
@@ -61,51 +59,72 @@
 
   <section id="view-collage" class="view" aria-label="Collage" hidden>
     <div class="empty" id="c-empty">
-      <svg class="mark" viewBox="0 0 100 100" aria-hidden="true"><path class="ink" d="M0 0h58v62H0zM64 0h36v28H64zM64 34h36v28H64zM0 68h32v32H0zM38 68h62v32H38z"/></svg>
-      <p>Put up to 9 photos together in one picture.</p>
-      <button class="primary" id="c-first">Choose photos</button>
+      <svg class="mark" viewBox="0 0 100 100" aria-hidden="true"><path class="blue" d="m6 12 50-6 6 56-50 6z"/><path class="sun" d="m46 34 46 5-5 52-46-5z"/><path class="rose" d="m12 56 34-3 3 38-34 3z"/><path class="paper" d="M31 14c6 4 1 9 5 12s9-3 11 3-7 6-8 11 5 9-1 13-7-3-11-5-9 4-12-1 5-8 5-12-7-8-3-13 8 1 11-1 0-5 3-7z"/><path class="blue" d="M70 46c5 3 0 8 4 11s9-1 9 4-7 5-8 9 3 9-3 11-5-5-9-7-8 1-9-4 6-5 7-9-5-7-1-11 5 1 7 0 0-4 3-4z"/></svg>
+      <h2>Cut, place, arrange</h2><p>Put up to 9 photos and your own words in one picture.</p>
+      <button class="primary" id="c-first"><svg class="i" aria-hidden="true"><use href="#i-photo"/></svg>Choose photos</button>
     </div>
     <div class="editor" id="c-editor" hidden>
-      <div class="stage" id="c-stage"><canvas id="c-canvas" role="img" aria-label="Collage preview. Tap a photo to edit it."></canvas></div>
+      <div class="stage" id="c-stage"><canvas id="c-canvas" role="img" aria-label="Collage preview. Tap a photo or text to edit it."></canvas></div>
       <div class="panel stack">
         <div class="sheet" id="c-main">
-          <div class="scroll" id="c-layouts" role="group" aria-label="Layout"></div>
-          <div class="seg" id="c-shape" role="group" aria-label="Shape">
-            <button data-v="1:1">1:1</button><button data-v="4:5">4:5</button><button data-v="9:16">9:16</button><button data-v="3:2">3:2</button><button data-v="16:9">16:9</button>
+          <div class="tabs" id="c-tabs" role="group" aria-label="Settings">
+            <button data-v="layout">Layout</button><button data-v="shape">Shape</button><button data-v="style">Style</button>
           </div>
-          <div class="row">
-            <label class="slider"><span>Gap</span><input type="range" id="c-gap" min="0" max="100"></label>
-            <label class="slider"><span>Round</span><input type="range" id="c-round" min="0" max="100"></label>
-          </div>
-          <div class="row swatches">
-            <div class="scroll" id="c-bgs" role="group" aria-label="Background"></div>
-            <input type="color" id="c-bg" aria-label="Background colour">
+          <div class="stack options">
+            <div class="sheet" data-tab="layout">
+              <div class="seg" id="c-mode" role="group" aria-label="Placing photos">
+                <button data-v="grid">Grid</button><button data-v="free">Free</button>
+              </div>
+              <div class="scroll" id="c-layouts" role="group" aria-label="Grid layout"></div>
+              <p class="hint tall" id="c-free-hint">Drag photos anywhere. Lines show when things line up. Pull a corner to resize.</p>
+            </div>
+            <div class="sheet" data-tab="shape">
+              <div class="shapes" id="c-shape" role="group" aria-label="Shape">
+                <button data-v="1:1" class="tool"><svg class="shape" viewBox="0 0 32 32" aria-hidden="true"><rect x="4.0" y="4.0" width="24" height="24" rx="3"/></svg><span>1:1</span></button><button data-v="4:5" class="tool"><svg class="shape" viewBox="0 0 32 32" aria-hidden="true"><rect x="5.0" y="2.0" width="22" height="28" rx="3"/></svg><span>4:5</span></button><button data-v="9:16" class="tool"><svg class="shape" viewBox="0 0 32 32" aria-hidden="true"><rect x="8.0" y="2.0" width="16" height="28" rx="3"/></svg><span>9:16</span></button><button data-v="3:2" class="tool"><svg class="shape" viewBox="0 0 32 32" aria-hidden="true"><rect x="1.0" y="6.0" width="30" height="20" rx="3"/></svg><span>3:2</span></button><button data-v="16:9" class="tool"><svg class="shape" viewBox="0 0 32 32" aria-hidden="true"><rect x="1.0" y="7.5" width="30" height="17" rx="3"/></svg><span>16:9</span></button>
+              </div>
+            </div>
+            <div class="sheet" data-tab="style">
+              <div class="row">
+                <label class="slider"><span>Gap</span><input type="range" id="c-gap" min="0" max="100"></label>
+                <label class="slider"><span>Round</span><input type="range" id="c-round" min="0" max="100"></label>
+              </div>
+              <div class="row swatches">
+                <div class="scroll" id="c-bgs" role="group" aria-label="Background"></div>
+                <input type="color" id="c-bg" aria-label="Background colour">
+              </div>
+            </div>
           </div>
           <div class="row actions">
-            <button id="c-new">New</button>
-            <button id="c-add">Add photos</button>
-            <button id="c-save" class="primary">Save</button>
+            <button id="c-new" class="tool"><svg class="i" aria-hidden="true"><use href="#i-new"/></svg><span>New</span></button><button id="c-add" class="tool"><svg class="i" aria-hidden="true"><use href="#i-photo"/></svg><span>Photo</span></button><button id="c-text" class="tool"><svg class="i" aria-hidden="true"><use href="#i-text"/></svg><span>Text</span></button>
+            <button id="c-save" class="primary"><svg class="i" aria-hidden="true"><use href="#i-save"/></svg>Save</button>
           </div>
         </div>
-        <div class="sheet off" id="c-tile">
+        <div class="sheet" id="c-tile">
           <p id="c-hint" class="hint"></p>
-          <label class="slider"><span>Zoom</span><input type="range" id="t-zoom" min="100" max="500"></label>
+          <label class="slider"><span id="t-zoom-name">Zoom</span><input type="range" id="t-zoom"></label>
           <div class="row actions">
-            <button id="t-swap" class="toggle">Swap</button>
-            <button id="t-replace">Replace</button>
+            <button id="t-crop" class="tool"><svg class="i" aria-hidden="true"><use href="#i-crop"/></svg><span>Crop</span></button><button id="t-swap" class="tool"><svg class="i" aria-hidden="true"><use href="#i-swap"/></svg><span>Swap</span></button><button id="t-front" class="tool"><svg class="i" aria-hidden="true"><use href="#i-front"/></svg><span>Front</span></button><button id="t-back" class="tool"><svg class="i" aria-hidden="true"><use href="#i-back"/></svg><span>Back</span></button><button id="t-replace" class="tool"><svg class="i" aria-hidden="true"><use href="#i-photo"/></svg><span>Replace</span></button><button id="t-rotate" class="tool"><svg class="i" aria-hidden="true"><use href="#i-rotate"/></svg><span>Rotate</span></button><button id="t-remove" class="tool"><svg class="i" aria-hidden="true"><use href="#i-trash"/></svg><span>Remove</span></button>
           </div>
+          <button id="t-done" class="primary"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg>Done</button>
+        </div>
+        <div class="sheet" id="c-words">
+          <div class="scroll" id="w-fonts" role="group" aria-label="Font"></div>
+          <div class="row swatches">
+            <div class="scroll" id="w-colors" role="group" aria-label="Text colour"></div>
+            <input type="color" id="w-color" aria-label="Text colour">
+          </div>
+          <label class="slider"><span>Size</span><input type="range" id="w-size" min="15" max="600"></label>
           <div class="row actions">
-            <button id="t-rotate">Rotate</button>
-            <button id="t-remove">Remove</button>
+            <button id="w-edit" class="tool"><svg class="i" aria-hidden="true"><use href="#i-edit"/></svg><span>Edit</span></button><button id="w-label" class="tool"><svg class="i" aria-hidden="true"><use href="#i-label"/></svg><span>Label</span></button><button id="w-remove" class="tool"><svg class="i" aria-hidden="true"><use href="#i-trash"/></svg><span>Remove</span></button>
+            <button id="w-done" class="primary"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg>Done</button>
           </div>
-          <div class="row actions"><button id="t-done" class="primary">Done</button></div>
         </div>
       </div>
     </div>
   </section>
 
   <section id="view-saved" class="view" aria-label="Saved" hidden>
-    <div class="library">
+    <div class="library"><h2>Saved</h2>
       <p id="s-none" class="hint">Your work is saved here as you go.</p>
       <ul id="s-list"></ul>
     </div>
@@ -122,10 +141,26 @@
 <div id="toast" role="status" hidden><span id="toast-text"></span><button id="toast-action" hidden></button></div>
 
 <nav aria-label="Sections">
-  <button data-view="notan">Notan</button>
-  <button data-view="collage">Collage</button>
-  <button data-view="saved">Saved</button>
+  <button data-view="notan"><b><svg class="i" aria-hidden="true"><use href="#i-notan"/></svg></b><span>Notan</span></button>
+  <button data-view="collage"><b><svg class="i" aria-hidden="true"><use href="#i-collage"/></svg></b><span>Collage</span></button>
+  <button data-view="saved"><b><svg class="i" aria-hidden="true"><use href="#i-saved"/></svg></b><span>Saved</span></button>
 </nav>
+
+<dialog id="crop" aria-labelledby="crop-title">
+  <h2 id="crop-title"></h2>
+  <div id="crop-stage"><canvas id="crop-canvas" role="img" aria-label="Crop frame"></canvas></div>
+  <div class="scroll" id="crop-ratios" role="group" aria-label="Crop shape">
+    <button data-v="0">Any</button><button data-v="1:1">1:1</button><button data-v="4:5">4:5</button><button data-v="3:4">3:4</button><button data-v="9:16">9:16</button><button data-v="3:2">3:2</button><button data-v="16:9">16:9</button>
+  </div>
+  <div class="row actions">
+    <button id="crop-cancel">Cancel</button><button id="crop-reset">Whole picture</button><button id="crop-ok" class="primary"></button>
+  </div>
+</dialog>
+
+<dialog id="words" aria-label="Text">
+  <textarea id="words-text" rows="3" maxlength="300" dir="auto" aria-label="Your text" placeholder="Write something"></textarea>
+  <div class="row actions"><button id="words-cancel">Cancel</button><button id="words-ok" class="primary">Done</button></div>
+</dialog>
 
 <input type="file" id="f-notan" accept="image/*" hidden>
 <input type="file" id="f-collage" accept="image/*" multiple hidden>

@@ -1,6 +1,7 @@
 import * as N from './notan.js';
 import * as C from './collage.js';
 import * as store from './store.js';
+import { askCrop } from './crop.js';
 
 const $ = id => document.getElementById(id);
 const FULL = 2400;     // longest side kept and exported, in pixels
@@ -102,10 +103,11 @@ const stamp = () => {
 // ---- Saving as you go ----
 
 const notan = { p: null, blob: null, src: null, gray: null, smooth: null, hist: null, fresh: new Map(), original: false };
-const collage = { p: null, img: new Map(), blobs: new Map(), fresh: new Map(), sel: -1, swapping: false };
+const collage = { p: null, img: new Map(), blobs: new Map(), fresh: new Map(), sel: null, swapping: false, guides: null, tab: 'layout' };
 const editors = { notan, collage };
 const timers = {};
 let queue = Promise.resolve();
+const lastThumb = new Map();
 
 function changed(type) {
   clearTimeout(timers[type]);
@@ -119,11 +121,15 @@ function save(type) {
   if (!ed.p) return queue;
   ed.p.updated = Date.now();
   const copy = structuredClone(ed.p), fresh = ed.fresh;
-  const picture = type === 'notan' ? paintedNotan() : C.render(copy, 360, t => collage.img.get(t.photo));
+  const picture = type === 'notan' ? paintedNotan() : C.render(copy, 360, (img => t => img.get(t.photo))(collage.img));
   queue = queue.then(async () => {
-    copy.thumb = await thumbOf(await picture);
     const photos = [...fresh];
+    // Making a thumbnail can take a second. Store the work first, with the last
+    // thumbnail, so nothing is lost if the phone closes the app right away.
+    if (lastThumb.has(copy.id)) await store.put({ ...copy, thumb: lastThumb.get(copy.id) }, photos);
+    copy.thumb = await thumbOf(await picture);
     await store.put(copy, photos);
+    lastThumb.set(copy.id, copy.thumb);
     photos.forEach(([id]) => fresh.delete(id));
     memo.set(type, copy.id);
   }).catch(e => {
@@ -268,29 +274,48 @@ $('n-collage').onclick = () => job('Could not add it to the collage.', async () 
 
 // ---- Collage ----
 
-const BGS = [['White', '#ffffff'], ['Black', '#111111'], ['Grey', '#8a8a8a'], ['Cream', '#f0e7d6'], ['Indigo', '#1b2a49']];
-for (const [name, bg] of BGS) {
-  const b = document.createElement('button');
-  b.className = 'swatch';
-  b.ariaLabel = name;
-  b.style.background = bg;
-  b.onclick = () => setCollage({ bg });
-  $('c-bgs').append(b);
+function swatches(box, list, onPick) {
+  for (const [name, colour] of list) {
+    const b = document.createElement('button');
+    b.className = 'swatch';
+    b.ariaLabel = name;
+    b.style.background = colour;
+    b.onclick = () => onPick(colour);
+    box.append(b);
+  }
 }
+const BGS = [['White', '#ffffff'], ['Black', '#111111'], ['Grey', '#8a8a8a'], ['Yellow', '#ffc02e'], ['Rose', '#ff6f91'], ['Blue', '#2447e6'], ['Pine', '#16352c']];
+swatches($('c-bgs'), BGS, bg => setCollage({ bg }));
+swatches($('w-colors'), BGS, color => setText({ color }));
+
+const canvas = $('c-canvas');
+const ctx2d = canvas.getContext('2d');
+const previewOf = tile => collage.img.get(tile.photo);
+
+// The selection is null, or { kind: 'tile' | 'text', i }.
+const item = (sel = collage.sel) => sel && collage.p[sel.kind === 'text' ? 'texts' : 'tiles'][sel.i];
+const loose = sel => !!sel && (sel.kind === 'text' || collage.p.mode === 'free');
+const rectOf = (sel, W = canvas.width, H = canvas.height) => (sel.kind === 'text'
+  ? C.boxRect(C.textBox(ctx2d, item(sel)), W, H) : C.tileRect(collage.p, sel.i, W, H));
 
 async function addTiles(blobs) {
   const ready = [];
   for (const blob of blobs) ready.push([newId(), blob, await toCanvas(blob, PREVIEW)]);
   if (!collage.p) {
     collage.fresh = new Map();
-    collage.p = { id: newId(), type: 'collage', layout: 0, shape: '1:1', gap: 25, round: 0, bg: '#ffffff', tiles: [] };
+    collage.p = { id: newId(), type: 'collage', mode: 'grid', layout: 0, shape: '1:1', gap: 25, round: 0, bg: '#ffffff', out: { ...C.WHOLE }, tiles: [], texts: [] };
   }
-  for (const [photo, blob, img] of ready) {
+  const { p } = collage;
+  ready.forEach(([photo, blob, img], i) => {
     keep(photo, blob, img);
-    collage.p.tiles.push({ photo, zoom: 1, cx: 0.5, cy: 0.5 });
-  }
-  collage.p.layout = 0;
-  select(-1);
+    const long = 0.5 / Math.max(img.width, img.height), shift = ((p.tiles.length % 5) - 2) * 0.06;
+    p.tiles.push({
+      photo, zoom: 1, cx: 0.5, cy: 0.5, crop: { ...C.WHOLE },
+      box: p.mode === 'free' ? { cx: 0.5 + shift, cy: 0.5 + shift, w: img.width * long, h: img.height * long } : null,
+    });
+  });
+  p.layout = 0;
+  select(null);
   save('collage');
 }
 
@@ -300,8 +325,8 @@ function keep(id, blob, img) {
   collage.fresh.set(id, blob);
 }
 
-async function openCollage(p) {
-  const img = new Map(), blobs = new Map();
+async function openCollage(saved) {
+  const p = store.clean(saved), img = new Map(), blobs = new Map();
   for (const { photo } of p.tiles) {
     blobs.set(photo, await store.photo(photo));
     img.set(photo, await toCanvas(blobs.get(photo), PREVIEW));
@@ -309,13 +334,13 @@ async function openCollage(p) {
   await flush();
   Object.assign(collage, { p, img, blobs, fresh: new Map() });
   memo.set('collage', p.id);
-  select(-1);
+  select(null);
 }
 
 function closeCollage() {
   Object.assign(collage, { p: null, img: new Map(), blobs: new Map(), fresh: new Map() });
   memo.set('collage', null);
-  select(-1);
+  select(null);
 }
 
 function setCollage(change) {
@@ -323,11 +348,35 @@ function setCollage(change) {
   drawCollage();
   changed('collage');
 }
+function setText(change) {
+  Object.assign(item(), change);
+  setCollage({});
+}
 
-function select(i) {
-  collage.sel = i;
-  collage.swapping = false;
+function select(sel) {
+  Object.assign(collage, { sel, swapping: false, guides: null });
   drawCollage();
+}
+
+function setMode(mode) {
+  const { p } = collage;
+  if (mode === p.mode) return;
+  if (mode === 'free') {
+    const [W, H] = C.sizeFor(p.shape, 1000);
+    const start = p.tiles.map((_, i) => C.tileRect(p, i, W, H));
+    p.tiles.forEach((t, i) => {
+      const img = previewOf(t);
+      if (t.box) { // back to where it was, in case it was cropped since
+        t.box.h = (t.box.w * img.height * t.crop.h) / (img.width * t.crop.w);
+        return;
+      }
+      // Start from exactly what the grid shows now.
+      t.crop = C.visible(t, img, start[i]);
+      t.box = C.rectBox(start[i], W, H);
+      Object.assign(t, { zoom: 1, cx: 0.5, cy: 0.5 });
+    });
+  }
+  setCollage({ mode });
 }
 
 function drawCollage() {
@@ -336,47 +385,104 @@ function drawCollage() {
   $('c-editor').hidden = !p;
   if (!p) return;
 
-  const stage = $('c-stage'), canvas = $('c-canvas'), dpr = Math.min(3, devicePixelRatio || 1);
+  const stage = $('c-stage'), dpr = Math.min(3, devicePixelRatio || 1);
   const [aw, ah] = C.sizeFor(p.shape, 1000);
-  const k = Math.min((stage.clientWidth - 24) / aw, (stage.clientHeight - 24) / ah);
+  const k = Math.min((stage.clientWidth - 28) / aw, (stage.clientHeight - 28) / ah);
   if (k > 0) {
-    const w = Math.round(aw * k), h = Math.round(ah * k);
+    const w = Math.round(aw * k), h = Math.round(ah * k), W = Math.round(w * dpr), H = Math.round(h * dpr);
     canvas.style.width = w + 'px';
     canvas.style.height = h + 'px';
-    if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
-      canvas.width = Math.round(w * dpr);
-      canvas.height = Math.round(h * dpr);
-    }
-    const ctx = canvas.getContext('2d'), cells = C.cellsFor(p);
-    ctx.fillStyle = p.bg;
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    p.tiles.forEach((t, i) => C.drawTile(ctx, p, t, collage.img.get(t.photo), tileRect(i, cells)));
-    if (sel >= 0) {
-      const r = tileRect(sel, cells);
-      for (const [colour, width] of [['#fff', 6], ['#111', 3]]) {
-        ctx.strokeStyle = colour;
-        ctx.lineWidth = width * dpr;
-        ctx.strokeRect(r.x + 3 * dpr, r.y + 3 * dpr, r.w - 6 * dpr, r.h - 6 * dpr);
-      }
-    }
+    if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H; }
+    C.drawAll(ctx2d, p, W, H, previewOf);
+    if (sel) drawSelection(dpr);
+    if (collage.guides) drawGuides(dpr);
   }
+  drawControls();
+}
 
-  $('c-main').classList.toggle('off', sel >= 0);
-  $('c-tile').classList.toggle('off', sel < 0);
-  if (sel >= 0) $('t-zoom').value = p.tiles[sel].zoom * 100;
-  $('c-hint').textContent = collage.swapping ? 'Now tap the photo to swap with.' : 'Drag to move the photo. Pinch to zoom.';
-  press($('t-swap'), collage.swapping);
-  $('t-swap').disabled = p.tiles.length < 2;
+// Corner handles, kept inside the picture so they can always be reached.
+function handles(r, dpr) {
+  const m = 9 * dpr, out = [];
+  for (const sx of [0, 1]) for (const sy of [0, 1]) {
+    out.push({
+      sx, sy,
+      x: Math.min(canvas.width - m, Math.max(m, r.x + sx * r.w)),
+      y: Math.min(canvas.height - m, Math.max(m, r.y + sy * r.h)),
+    });
+  }
+  return out;
+}
+
+function drawSelection(dpr) {
+  const r = rectOf(collage.sel), free = loose(collage.sel), inset = free ? 0 : 3 * dpr;
+  for (const [colour, width] of [['#ffffff', 5], ['#2447e6', 2.5]]) {
+    ctx2d.strokeStyle = colour;
+    ctx2d.lineWidth = width * dpr;
+    ctx2d.strokeRect(r.x + inset, r.y + inset, r.w - 2 * inset, r.h - 2 * inset);
+  }
+  if (!free) return;
+  for (const c of handles(r, dpr)) {
+    ctx2d.beginPath();
+    ctx2d.arc(c.x, c.y, 7 * dpr, 0, 7);
+    ctx2d.fillStyle = '#ffffff';
+    ctx2d.fill();
+    ctx2d.stroke();
+  }
+}
+
+function drawGuides(dpr) {
+  const { width: W, height: H } = canvas, [xs, ys] = collage.guides;
+  for (const [colour, width] of [['#ffffff', 4], ['#ff2f6d', 2]]) {
+    ctx2d.fillStyle = colour;
+    const t = width * dpr, inside = (v, max) => Math.min(max - t, Math.max(0, v - t / 2));
+    for (const x of xs) ctx2d.fillRect(inside(x, W), 0, t, H);
+    for (const y of ys) ctx2d.fillRect(0, inside(y, H), W, t);
+  }
+}
+
+function drawControls() {
+  const { p, sel, swapping, tab } = collage, free = p.mode === 'free', it = item();
+  const off = (id, hide) => $(id).classList.toggle('off', hide);
+  off('c-main', !!sel);
+  off('c-tile', sel?.kind !== 'tile');
+  off('c-words', sel?.kind !== 'text');
+
+  for (const b of $('c-tabs').children) press(b, b.dataset.v === tab);
+  for (const el of document.querySelectorAll('[data-tab]')) el.classList.toggle('off', el.dataset.tab !== tab || !!sel);
+  for (const b of $('c-mode').children) press(b, b.dataset.v === p.mode);
+  $('c-layouts').hidden = free;
+  $('c-free-hint').hidden = !free;
   $('c-add').disabled = p.tiles.length >= C.MAX_TILES;
   for (const b of $('c-shape').children) press(b, b.dataset.v === p.shape);
   $('c-gap').value = p.gap;
+  $('c-gap').disabled = free;
   $('c-round').value = p.round;
   $('c-bg').value = p.bg;
   [...$('c-bgs').children].forEach((b, i) => press(b, BGS[i][1] === p.bg));
   drawLayouts();
-}
 
-const tileRect = (i, cells = C.cellsFor(collage.p)) => C.rectFor(cells[i], $('c-canvas').width, $('c-canvas').height, collage.p.gap);
+  if (sel?.kind === 'tile') {
+    const z = $('t-zoom');
+    [z.min, z.max] = free ? [6, 150] : [100, 500];
+    z.value = (free ? it.box.w : it.zoom) * 100;
+    $('t-zoom-name').textContent = free ? 'Size' : 'Zoom';
+    $('c-hint').textContent = swapping ? 'Now tap the photo to swap with.'
+      : free ? 'Drag to place it. Pull a corner to resize.' : 'Drag to move the photo in its frame.';
+    $('t-swap').hidden = free;
+    $('t-front').hidden = $('t-back').hidden = !free;
+    press($('t-swap'), swapping);
+    $('t-swap').disabled = p.tiles.length < 2;
+    $('t-front').disabled = sel.i === p.tiles.length - 1;
+    $('t-back').disabled = sel.i === 0;
+  }
+  if (sel?.kind === 'text') {
+    $('w-size').value = it.size * 1000;
+    $('w-color').value = it.color;
+    press($('w-label'), it.label);
+    [...$('w-colors').children].forEach((b, i) => press(b, BGS[i][1] === it.color));
+    for (const b of $('w-fonts').children) press(b, b.dataset.v === it.font);
+  }
+}
 
 let layoutsFor = 0;
 function drawLayouts() {
@@ -389,14 +495,17 @@ function drawLayouts() {
       svg.setAttribute('viewBox', '0 0 36 36');
       for (const c of cells) {
         const r = document.createElementNS(ns, 'rect');
-        const at = { x: c.x * 36 + 1, y: c.y * 36 + 1, width: c.w * 36 - 2, height: c.h * 36 - 2, class: 'ink' };
+        const at = { x: c.x * 36 + 1, y: c.y * 36 + 1, width: c.w * 36 - 2, height: c.h * 36 - 2, rx: 2 };
         for (const key in at) r.setAttribute(key, at[key]);
         svg.append(r);
       }
       b.className = 'layout';
       b.ariaLabel = `Layout ${i + 1}`;
       b.append(svg);
-      b.onclick = () => setCollage({ layout: i });
+      b.onclick = () => {
+        collage.p.tiles.forEach(t => { t.box = null; }); // Free will start from this layout
+        setCollage({ layout: i });
+      };
       return b;
     }));
     box.scrollLeft = 0;
@@ -405,9 +514,10 @@ function drawLayouts() {
 }
 new ResizeObserver(() => drawCollage()).observe($('c-stage'));
 
-// One finger moves a photo inside its frame, two fingers zoom it.
+// ---- Touch: one finger moves, a corner resizes, two fingers zoom ----
+
 const fingers = new Map();
-const canvas = $('c-canvas');
+let drag = null;
 const at = e => {
   const b = canvas.getBoundingClientRect();
   return { x: (e.clientX - b.left) * (canvas.width / b.width), y: (e.clientY - b.top) * (canvas.height / b.height) };
@@ -416,43 +526,116 @@ const spread = () => {
   const [a, b] = [...fingers.values()];
   return b ? { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, d: Math.hypot(a.x - b.x, a.y - b.y) } : { ...a, d: 0 };
 };
+const within = (pt, r, m = 0) => pt.x >= r.x - m && pt.x <= r.x + r.w + m && pt.y >= r.y - m && pt.y <= r.y + r.h + m;
+
+// Topmost thing under the finger: text first, then photos from front to back.
+function hitTest(pt) {
+  const { p } = collage, slack = 8 * (devicePixelRatio || 1);
+  for (let i = p.texts.length - 1; i >= 0; i--) if (within(pt, rectOf({ kind: 'text', i }), slack)) return { kind: 'text', i };
+  for (let i = p.tiles.length - 1; i >= 0; i--) if (within(pt, rectOf({ kind: 'tile', i }))) return { kind: 'tile', i };
+  return null;
+}
+
+// Remember where things were, so snapping never makes an item drift from the finger.
+function beginDrag(corner = null) {
+  const { sel, p } = collage, others = [];
+  if (loose(sel)) {
+    for (const kind of ['tile', 'text']) p[kind + 's'].forEach((_, i) => {
+      if (kind !== sel.kind || i !== sel.i) others.push(rectOf({ kind, i }));
+    });
+  }
+  drag = { from: spread(), rect: rectOf(sel), was: structuredClone(item()), corner, lines: C.targets(others, canvas.width, canvas.height) };
+}
+
+// Place the selected loose item: centre in canvas pixels, scaled k times its size at the start.
+function place(x, y, k) {
+  const it = item(), box = collage.sel.kind === 'text' ? it : it.box;
+  box.cx = Math.min(1, Math.max(0, x / canvas.width));
+  box.cy = Math.min(1, Math.max(0, y / canvas.height));
+  if (collage.sel.kind === 'text') it.size = drag.was.size * k;
+  else { box.w = drag.was.box.w * k; box.h = drag.was.box.h * k; }
+}
+function limitScale(k) {
+  const [size, lo, hi] = collage.sel.kind === 'text' ? [drag.was.size, 0.015, 0.6] : [drag.was.box.w, 0.06, 1.5];
+  return Math.min(hi / size, Math.max(lo / size, k));
+}
+
+function dragLoose() {
+  const now = spread(), { from, rect: r, corner, lines } = drag, reach = 7 * (devicePixelRatio || 1);
+  const dx = now.x - from.x, dy = now.y - from.y;
+  if (corner) {
+    const a = { x: r.x + (1 - corner.sx) * r.w, y: r.y + (1 - corner.sy) * r.h };
+    const c = { x: r.x + corner.sx * r.w, y: r.y + corner.sy * r.h };
+    const vx = c.x - a.x, vy = c.y - a.y;
+    const raw = ((vx + dx) * vx + (vy + dy) * vy) / (vx * vx + vy * vy);
+    const k = limitScale(C.snapScale(a, c, Math.max(0.01, raw), lines, reach));
+    place(a.x + (vx * k) / 2, a.y + (vy * k) / 2, k);
+  } else {
+    const k = from.d ? limitScale(now.d / from.d) : 1;
+    const moved = { x: r.x + r.w / 2 + dx - (r.w * k) / 2, y: r.y + r.h / 2 + dy - (r.h * k) / 2, w: r.w * k, h: r.h * k };
+    const [sx, sy] = from.d ? [0, 0] : C.snapMove(moved, lines, reach);
+    place(moved.x + moved.w / 2 + sx, moved.y + moved.h / 2 + sy, k);
+  }
+  collage.guides = C.guidesFor(rectOf(collage.sel), lines);
+}
 
 canvas.addEventListener('pointerdown', e => {
   if (fingers.size >= 2) return;
   const pt = at(e);
+  let corner = null;
   if (!fingers.size) {
-    const cells = C.cellsFor(collage.p);
-    const hit = cells.findIndex((_, i) => {
-      const r = tileRect(i, cells);
-      return pt.x >= r.x && pt.x <= r.x + r.w && pt.y >= r.y && pt.y <= r.y + r.h;
-    });
-    if (collage.swapping && hit >= 0) {
-      const t = collage.p.tiles, s = collage.sel;
-      [t[s], t[hit]] = [t[hit], t[s]];
-      changed('collage');
-      return select(hit);
+    const { sel, p } = collage, dpr = devicePixelRatio || 1;
+    if (loose(sel)) {
+      const near = handles(rectOf(sel), dpr).map(c => ({ ...c, d: Math.hypot(c.x - pt.x, c.y - pt.y) })).sort((a, b) => a.d - b.d)[0];
+      // On small items the middle must still be free for dragging.
+      const r = rectOf(sel);
+      if (near.d < Math.max(14 * dpr, Math.min(24 * dpr, Math.min(r.w, r.h) / 3))) corner = near;
     }
-    select(hit);
-    if (hit < 0) return;
+    if (!corner) {
+      const hit = hitTest(pt);
+      if (collage.swapping && hit?.kind === 'tile') {
+        const t = p.tiles;
+        [t[sel.i], t[hit.i]] = [t[hit.i], t[sel.i]];
+        changed('collage');
+        return select(hit);
+      }
+      select(hit);
+      if (!hit) return;
+    }
   }
   canvas.setPointerCapture(e.pointerId);
   fingers.set(e.pointerId, pt);
+  beginDrag(corner);
 });
 canvas.addEventListener('pointermove', e => {
-  if (!fingers.has(e.pointerId) || collage.sel < 0) return;
+  if (!fingers.has(e.pointerId) || !collage.sel) return;
   const before = spread();
   fingers.set(e.pointerId, at(e));
-  const now = spread(), tile = collage.p.tiles[collage.sel];
-  if (before.d && now.d) tile.zoom = Math.min(5, Math.max(1, tile.zoom * (now.d / before.d)));
-  const img = collage.img.get(tile.photo), { s } = C.fit(tile, img, tileRect(collage.sel));
-  tile.cx -= (now.x - before.x) / (s * img.width);
-  tile.cy -= (now.y - before.y) / (s * img.height);
+  if (loose(collage.sel)) dragLoose();
+  else {
+    const now = spread(), tile = item(), img = previewOf(tile);
+    if (before.d && now.d) tile.zoom = Math.min(5, Math.max(1, tile.zoom * (now.d / before.d)));
+    const { s } = C.fit(tile, img, rectOf(collage.sel));
+    tile.cx -= (now.x - before.x) / (s * img.width * tile.crop.w);
+    tile.cy -= (now.y - before.y) / (s * img.height * tile.crop.h);
+  }
   setCollage({});
 });
-for (const type of ['pointerup', 'pointercancel']) canvas.addEventListener(type, e => fingers.delete(e.pointerId));
-$('c-stage').addEventListener('pointerdown', e => { if (e.target === $('c-stage')) select(-1); });
+for (const type of ['pointerup', 'pointercancel']) {
+  canvas.addEventListener(type, e => {
+    if (!fingers.delete(e.pointerId)) return;
+    if (fingers.size && collage.sel) beginDrag();
+    collage.guides = null;
+    drawCollage();
+  });
+}
+$('c-stage').addEventListener('pointerdown', e => { if (e.target === $('c-stage')) select(null); });
 
-for (const b of $('c-shape').children) b.onclick = () => setCollage({ shape: b.dataset.v });
+// ---- Collage buttons ----
+
+for (const b of $('c-tabs').children) b.onclick = () => { collage.tab = b.dataset.v; drawCollage(); };
+for (const b of $('c-mode').children) b.onclick = () => setMode(b.dataset.v);
+for (const b of $('c-shape').children) b.onclick = () => setCollage({ shape: b.dataset.v, out: { ...C.WHOLE } });
 $('c-gap').oninput = e => setCollage({ gap: +e.target.value });
 $('c-round').oninput = e => setCollage({ round: +e.target.value });
 $('c-bg').oninput = e => setCollage({ bg: e.target.value });
@@ -463,28 +646,59 @@ $('c-new').onclick = () => job('Could not start a new collage.', async () => {
   toast('Your last collage is in Saved.');
 });
 
-const current = () => collage.p.tiles[collage.sel];
-$('t-zoom').oninput = e => { current().zoom = e.target.value / 100; setCollage({}); };
+$('t-zoom').oninput = e => {
+  const t = item(), v = e.target.value / 100;
+  if (collage.p.mode === 'free') { t.box.h *= v / t.box.w; t.box.w = v; } else t.zoom = v;
+  setCollage({});
+};
 $('t-swap').onclick = () => { collage.swapping = !collage.swapping; drawCollage(); };
 $('t-replace').onclick = () => $('f-replace').click();
-$('t-done').onclick = () => select(-1);
+$('t-done').onclick = $('w-done').onclick = () => select(null);
+$('t-front').onclick = () => restack(collage.p.tiles.length - 1);
+$('t-back').onclick = () => restack(0);
+function restack(to) {
+  const { tiles } = collage.p;
+  tiles.splice(to, 0, ...tiles.splice(collage.sel.i, 1));
+  select({ kind: 'tile', i: to });
+  changed('collage');
+}
 $('t-remove').onclick = () => {
   const { p } = collage;
   if (p.tiles.length === 1) return toast('A collage needs at least one photo.');
-  p.tiles.splice(collage.sel, 1);
+  p.tiles.splice(collage.sel.i, 1);
   p.layout = 0;
-  select(-1);
+  select(null);
   changed('collage');
 };
 
-async function swapPhoto(tile, blob) {
-  const id = newId();
-  keep(id, blob, await toCanvas(blob, PREVIEW));
-  Object.assign(tile, { photo: id, zoom: 1, cx: 0.5, cy: 0.5 });
+$('t-crop').onclick = async () => {
+  const t = item(), img = previewOf(t), old = t.crop;
+  const next = await askCrop(img, old, 'Crop photo', 'Crop');
+  if (!next) return;
+  if (t.box) { // keep what is left at the same size and place
+    const [W, H] = C.sizeFor(collage.p.shape, 1000), L = Math.max(W, H), s = t.box.w / (old.w * img.width);
+    const mid = (c, pos, len) => c[pos] + c[len] / 2;
+    t.box.cx = Math.min(1, Math.max(0, t.box.cx + ((mid(next, 'x', 'w') - mid(old, 'x', 'w')) * img.width * s * L) / W));
+    t.box.cy = Math.min(1, Math.max(0, t.box.cy + ((mid(next, 'y', 'h') - mid(old, 'y', 'h')) * img.height * s * L) / H));
+    t.box.w = next.w * img.width * s;
+    t.box.h = next.h * img.height * s;
+  }
+  Object.assign(t, { crop: next, zoom: 1, cx: 0.5, cy: 0.5 });
+  setCollage({});
+};
+
+async function swapPhoto(tile, blob, crop, turned) {
+  const id = newId(), img = await toCanvas(blob, PREVIEW);
+  keep(id, blob, img);
+  if (tile.box) {
+    if (turned) tile.box.w = tile.box.h;
+    tile.box.h = (tile.box.w * img.height * crop.h) / (img.width * crop.w);
+  }
+  Object.assign(tile, { photo: id, crop, zoom: 1, cx: 0.5, cy: 0.5 });
   setCollage({});
 }
 $('t-rotate').onclick = () => job('Could not rotate the photo.', async () => {
-  const tile = current(), blob = collage.blobs.get(tile.photo), src = await toCanvas(blob, FULL);
+  const tile = item(), { crop } = tile, blob = collage.blobs.get(tile.photo), src = await toCanvas(blob, FULL);
   const c = document.createElement('canvas');
   c.width = src.height;
   c.height = src.width;
@@ -492,11 +706,11 @@ $('t-rotate').onclick = () => job('Could not rotate the photo.', async () => {
   ctx.translate(c.width, 0);
   ctx.rotate(Math.PI / 2);
   ctx.drawImage(src, 0, 0);
-  await swapPhoto(tile, await toBlob(c, blob.type, 0.92));
+  await swapPhoto(tile, await toBlob(c, blob.type, 0.92), { x: 1 - crop.y - crop.h, y: crop.x, w: crop.h, h: crop.w }, true);
 });
 pick('f-replace', ([file]) => job('Could not open that photo.', async () => {
-  const tile = current();
-  if (tile) await swapPhoto(tile, await importPhoto(file));
+  const tile = item();
+  if (tile && collage.sel.kind === 'tile') await swapPhoto(tile, await importPhoto(file), { ...C.WHOLE });
 }));
 
 pick('f-collage', files => job('Could not open those photos.', async () => {
@@ -513,11 +727,70 @@ pick('f-collage', files => job('Could not open those photos.', async () => {
   navigator.storage?.persist?.();
 }));
 
-$('c-save').onclick = () => job('Could not make the picture.', async () => {
+// ---- Text ----
+
+for (const key in C.FONTS) {
+  const b = document.createElement('button');
+  b.className = 'font';
+  b.dataset.v = key;
+  b.textContent = C.FONTS[key][0];
+  b.style.font = C.fontCSS(key, 20);
+  b.onclick = () => setText({ font: key });
+  $('w-fonts').append(b);
+}
+C.loadFonts().then(() => drawCollage());
+
+let editing = null; // the text being edited, or null for a new one
+function askText(text) {
+  editing = text;
+  $('words-text').value = text?.text || '';
+  $('words').showModal();
+  $('words-text').focus();
+}
+$('c-text').onclick = () => askText(null);
+$('w-edit').onclick = () => askText(item());
+$('words-cancel').onclick = () => $('words').close();
+$('words-ok').onclick = () => {
+  const text = $('words-text').value.trim(), { p } = collage;
+  $('words').close();
+  if (!text) return;
+  if (editing) return setText({ text });
+  const t = { text, cx: 0.5, cy: 0.5, size: 0.11, color: '#111111', label: true, font: 'modern' };
+  const [W, H] = C.sizeFor(p.shape, 1000), wide = C.textBox(ctx2d, t).w;
+  t.size *= Math.min(1, (0.9 * W) / Math.max(W, H) / wide);
+  t.size = Math.max(0.015, t.size);
+  p.texts.push(t);
+  select({ kind: 'text', i: p.texts.length - 1 });
+  changed('collage');
+};
+$('w-color').oninput = e => setText({ color: e.target.value });
+$('w-size').oninput = e => setText({ size: e.target.value / 1000 });
+$('w-label').onclick = () => setText({ label: !item().label });
+$('w-remove').onclick = () => {
+  collage.p.texts.splice(collage.sel.i, 1);
+  select(null);
+  changed('collage');
+};
+
+// ---- Final crop, then save ----
+
+$('c-save').onclick = async () => {
   const p = structuredClone(collage.p);
-  const out = await C.render(p, FULL, t => toCanvas(collage.blobs.get(t.photo), FULL));
-  await deliver(await toBlob(out, 'image/jpeg', 0.93), `collage-${stamp()}.jpg`);
-});
+  const out = await askCrop(await C.render(p, PREVIEW, previewOf), p.out, 'Crop and save', 'Save picture');
+  if (!out) return;
+  setCollage({ out });
+  await job('Could not make the picture.', async () => {
+    const [w, h] = C.sizeFor(p.shape, 1000).map(v => v / 1000);
+    // Draw larger when much is cropped away, within what phones can handle.
+    const long = Math.min(3600, Math.round(FULL / Math.max(w * out.w, h * out.h)));
+    const all = await C.render(p, long, t => toCanvas(collage.blobs.get(t.photo), FULL));
+    const cut = document.createElement('canvas');
+    cut.width = Math.max(1, Math.round(out.w * all.width));
+    cut.height = Math.max(1, Math.round(out.h * all.height));
+    cut.getContext('2d').drawImage(all, -Math.round(out.x * all.width), -Math.round(out.y * all.height));
+    await deliver(await toBlob(cut, 'image/jpeg', 0.93), `collage-${stamp()}.jpg`);
+  });
+};
 
 // ---- Saved ----
 
@@ -567,6 +840,7 @@ function closeNotan() {
 }
 
 async function openProject({ thumb, ...p }) {
+  lastThumb.set(p.id, thumb);
   if (p.type === 'notan') await openNotan(p, await store.photo(p.photo));
   else await openCollage(p);
 }
