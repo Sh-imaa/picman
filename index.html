@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' blob: data:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Picman</title>
+<meta name="description" content="Turn photos into notan studies and make collages, on your phone.">
+<meta name="theme-color" content="#f4f4f4" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#141414" media="(prefers-color-scheme: dark)">
+<meta name="color-scheme" content="light dark">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Picman">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="stylesheet" href="style.css">
+<script type="module" src="js/app.js"></script>
+</head>
+<body>
+<h1 class="sr">Picman</h1>
+
+<main>
+  <section id="view-notan" class="view" aria-label="Notan">
+    <div class="empty" id="n-empty">
+      <svg class="mark" viewBox="0 0 100 100" aria-hidden="true"><path class="ink" d="M0 0h50v18a32 32 0 0 0 0 64v18H0z"/><path class="ink" d="M50 18a32 32 0 0 1 0 64V63a13 13 0 0 0 0-26z"/><path class="ink" d="M50 37a13 13 0 0 0 0 26z"/></svg>
+      <p>Turn a photo into two, three or four flat tones.</p>
+      <button class="primary" id="n-first">Choose a photo</button>
+    </div>
+    <div class="editor" id="n-editor" hidden>
+      <div class="stage"><canvas id="n-canvas" role="img" aria-label="Notan preview"></canvas></div>
+      <div class="panel">
+        <div class="cuts" id="n-cuts">
+          <canvas id="n-hist" aria-hidden="true"></canvas>
+          <input type="range" min="1" max="255" aria-label="Tone split 1">
+          <input type="range" min="1" max="255" aria-label="Tone split 2">
+          <input type="range" min="1" max="255" aria-label="Tone split 3">
+        </div>
+        <div class="row">
+          <div class="seg" id="n-tones" role="group" aria-label="Number of tones">
+            <button data-v="2">2 tones</button><button data-v="3">3</button><button data-v="4">4</button>
+          </div>
+          <button id="n-auto" class="toggle">Auto</button>
+          <button id="n-invert" class="toggle">Invert</button>
+        </div>
+        <label class="slider"><span>Simplify</span><input type="range" id="n-simplify" min="0" max="100"></label>
+        <div class="row swatches">
+          <div class="scroll" id="n-inks" role="group" aria-label="Colours"></div>
+          <input type="color" id="n-dark" aria-label="Dark colour"><input type="color" id="n-light" aria-label="Light colour">
+        </div>
+        <div class="row actions">
+          <button id="n-new">New</button>
+          <button id="n-original" class="toggle">Original</button>
+          <button id="n-collage">To collage</button>
+          <button id="n-save" class="primary">Save</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="view-collage" class="view" aria-label="Collage" hidden>
+    <div class="empty" id="c-empty">
+      <svg class="mark" viewBox="0 0 100 100" aria-hidden="true"><path class="ink" d="M0 0h58v62H0zM64 0h36v28H64zM64 34h36v28H64zM0 68h32v32H0zM38 68h62v32H38z"/></svg>
+      <p>Put up to 9 photos together in one picture.</p>
+      <button class="primary" id="c-first">Choose photos</button>
+    </div>
+    <div class="editor" id="c-editor" hidden>
+      <div class="stage" id="c-stage"><canvas id="c-canvas" role="img" aria-label="Collage preview. Tap a photo to edit it."></canvas></div>
+      <div class="panel stack">
+        <div class="sheet" id="c-main">
+          <div class="scroll" id="c-layouts" role="group" aria-label="Layout"></div>
+          <div class="seg" id="c-shape" role="group" aria-label="Shape">
+            <button data-v="1:1">1:1</button><button data-v="4:5">4:5</button><button data-v="9:16">9:16</button><button data-v="3:2">3:2</button><button data-v="16:9">16:9</button>
+          </div>
+          <div class="row">
+            <label class="slider"><span>Gap</span><input type="range" id="c-gap" min="0" max="100"></label>
+            <label class="slider"><span>Round</span><input type="range" id="c-round" min="0" max="100"></label>
+          </div>
+          <div class="row swatches">
+            <div class="scroll" id="c-bgs" role="group" aria-label="Background"></div>
+            <input type="color" id="c-bg" aria-label="Background colour">
+          </div>
+          <div class="row actions">
+            <button id="c-new">New</button>
+            <button id="c-add">Add photos</button>
+            <button id="c-save" class="primary">Save</button>
+          </div>
+        </div>
+        <div class="sheet off" id="c-tile">
+          <p id="c-hint" class="hint"></p>
+          <label class="slider"><span>Zoom</span><input type="range" id="t-zoom" min="100" max="500"></label>
+          <div class="row actions">
+            <button id="t-swap" class="toggle">Swap</button>
+            <button id="t-replace">Replace</button>
+          </div>
+          <div class="row actions">
+            <button id="t-rotate">Rotate</button>
+            <button id="t-remove">Remove</button>
+          </div>
+          <div class="row actions"><button id="t-done" class="primary">Done</button></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="view-saved" class="view" aria-label="Saved" hidden>
+    <div class="library">
+      <p id="s-none" class="hint">Your work is saved here as you go.</p>
+      <ul id="s-list"></ul>
+    </div>
+    <div class="panel">
+      <p class="hint">Everything stays on this phone. Back up to a file to keep a copy.</p>
+      <div class="row actions">
+        <button id="s-import">Restore</button>
+        <button id="s-export" class="primary">Back up</button>
+      </div>
+    </div>
+  </section>
+</main>
+
+<div id="toast" role="status" hidden><span id="toast-text"></span><button id="toast-action" hidden></button></div>
+
+<nav aria-label="Sections">
+  <button data-view="notan">Notan</button>
+  <button data-view="collage">Collage</button>
+  <button data-view="saved">Saved</button>
+</nav>
+
+<input type="file" id="f-notan" accept="image/*" hidden>
+<input type="file" id="f-collage" accept="image/*" multiple hidden>
+<input type="file" id="f-replace" accept="image/*" hidden>
+<input type="file" id="f-backup" accept="application/json,.json" hidden>
+</body>
+</html>

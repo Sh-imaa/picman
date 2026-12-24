@@ -1,0 +1,626 @@
+import * as N from './notan.js';
+import * as C from './collage.js';
+import * as store from './store.js';
+
+const $ = id => document.getElementById(id);
+const FULL = 2400;     // longest side kept and exported, in pixels
+const PREVIEW = 1000;  // longest side while editing, so sliders stay quick
+const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(12)), b => b.toString(16).padStart(2, '0')).join('');
+const press = (el, on) => el.setAttribute('aria-pressed', String(!!on));
+const memo = {
+  get: k => { try { return localStorage.getItem('picman.' + k); } catch { return null; } },
+  set: (k, v) => { try { v ? localStorage.setItem('picman.' + k, v) : localStorage.removeItem('picman.' + k); } catch {} },
+};
+
+// ---- Messages ----
+
+let toastTimer;
+function toast(text, action, onAction) {
+  $('toast-text').textContent = text;
+  $('toast-action').hidden = !action;
+  $('toast-action').textContent = action || '';
+  $('toast-action').onclick = () => { $('toast').hidden = true; onAction(); };
+  $('toast').hidden = false;
+  clearTimeout(toastTimer);
+  if (!action) toastTimer = setTimeout(() => { $('toast').hidden = true; }, 3500);
+}
+
+// Runs one slow job at a time and turns failures into a readable message.
+let busy = false;
+async function job(failText, work) {
+  if (busy) return;
+  busy = true;
+  try { await work(); }
+  catch (e) {
+    console.error(e);
+    toast(e?.name === 'QuotaExceededError' ? 'Storage is full. Delete some saved work and try again.' : failText);
+  } finally { busy = false; }
+}
+
+// ---- Images ----
+
+const toBlob = (canvas, type, q) => new Promise((ok, fail) =>
+  canvas.toBlob(b => (b ? ok(b) : fail(new Error('encode failed'))), type, q));
+
+async function toCanvas(blob, max) {
+  const url = URL.createObjectURL(blob);
+  try {
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    const k = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(img.naturalWidth * k));
+    canvas.height = Math.max(1, Math.round(img.naturalHeight * k));
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    return canvas;
+  } finally { URL.revokeObjectURL(url); }
+}
+
+const importPhoto = async file => toBlob(await toCanvas(file, FULL), 'image/jpeg', 0.92);
+
+async function thumbOf(canvas) {
+  const k = 360 / Math.max(canvas.width, canvas.height), t = document.createElement('canvas');
+  t.width = Math.max(1, Math.round(canvas.width * k));
+  t.height = Math.max(1, Math.round(canvas.height * k));
+  t.getContext('2d').drawImage(canvas, 0, 0, t.width, t.height);
+  return toBlob(t, 'image/jpeg', 0.8);
+}
+
+// ---- Getting files out ----
+
+const isIOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (/Mac/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+
+async function deliver(blob, name) {
+  const file = new File([blob], name, { type: blob.type });
+  // On iPhone only the share sheet can reach the Photos app. Elsewhere, download.
+  if (isIOS && navigator.canShare?.({ files: [file] })) {
+    try { await navigator.share({ files: [file] }); }
+    catch (e) {
+      if (e.name === 'NotAllowedError') toast('Your file is ready.', 'Save it', () => deliver(blob, name));
+      else if (e.name !== 'AbortError') throw e;
+    }
+    return;
+  }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  toast('Saved to Downloads.');
+}
+
+const stamp = () => {
+  const d = new Date(), p = n => String(n).padStart(2, '0');
+  return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
+};
+
+// ---- Saving as you go ----
+
+const notan = { p: null, blob: null, src: null, gray: null, smooth: null, hist: null, fresh: new Map(), original: false };
+const collage = { p: null, img: new Map(), blobs: new Map(), fresh: new Map(), sel: -1, swapping: false };
+const editors = { notan, collage };
+const timers = {};
+let queue = Promise.resolve();
+
+function changed(type) {
+  clearTimeout(timers[type]);
+  timers[type] = setTimeout(() => save(type), 600);
+}
+
+function save(type) {
+  clearTimeout(timers[type]);
+  timers[type] = null;
+  const ed = editors[type];
+  if (!ed.p) return queue;
+  ed.p.updated = Date.now();
+  const copy = structuredClone(ed.p), fresh = ed.fresh;
+  const picture = type === 'notan' ? paintedNotan() : C.render(copy, 360, t => collage.img.get(t.photo));
+  queue = queue.then(async () => {
+    copy.thumb = await thumbOf(await picture);
+    const photos = [...fresh];
+    await store.put(copy, photos);
+    photos.forEach(([id]) => fresh.delete(id));
+    memo.set(type, copy.id);
+  }).catch(e => {
+    console.error(e);
+    toast(e?.name === 'QuotaExceededError' ? 'Storage is full. Delete some saved work.' : 'Could not save on this phone. Private browsing can cause this.');
+  });
+  return queue;
+}
+
+const flush = () => { for (const t in editors) if (timers[t]) save(t); return queue; };
+document.addEventListener('visibilitychange', () => { if (document.hidden) flush(); });
+
+// ---- Notan ----
+
+const INKS = [
+  ['Black', '#111111', '#ffffff'], ['Sumi', '#26221e', '#f0e7d6'], ['Indigo', '#1b2a49', '#e9eef4'],
+  ['Sepia', '#432818', '#f3dfc1'], ['Pine', '#16352c', '#e6e6cf'], ['Plum', '#451a34', '#f5dfe0'],
+];
+const cutInputs = [...$('n-cuts').querySelectorAll('input')];
+
+for (const [name, dark, light] of INKS) {
+  const b = document.createElement('button');
+  b.className = 'swatch';
+  b.ariaLabel = name;
+  b.style.background = `linear-gradient(90deg, ${dark} 50%, ${light} 50%)`;
+  b.onclick = () => setNotan({ dark, light });
+  $('n-inks').append(b);
+}
+
+async function openNotan(p, blob, isNew) {
+  const src = await toCanvas(blob, PREVIEW);
+  await flush();
+  Object.assign(notan, { p, blob, src, gray: N.toGray(src), original: false, fresh: new Map(isNew ? [[p.photo, blob]] : []) });
+  smoothNotan();
+  memo.set('notan', p.id);
+  $('n-empty').hidden = true;
+  $('n-editor').hidden = false;
+  drawNotan();
+}
+
+function smoothNotan() {
+  const { p, src, gray } = notan;
+  notan.smooth = N.smooth(gray, src.width, src.height, p.simplify);
+  notan.hist = N.histogram(notan.smooth);
+  if (p.auto) p.cuts = N.autoCuts(notan.hist, p.tones);
+}
+
+function setNotan(change) {
+  Object.assign(notan.p, change);
+  if ('simplify' in change || change.auto) smoothNotan();
+  notan.original = false;
+  drawNotan();
+  changed('notan');
+}
+
+function paintedNotan() {
+  const c = document.createElement('canvas');
+  N.paint(c, notan.smooth, notan.src.width, notan.src.height, notan.p);
+  return c;
+}
+
+function drawNotan() {
+  const { p, src } = notan;
+  if (!p) return;
+  const canvas = $('n-canvas');
+  if (notan.original) {
+    canvas.width = src.width;
+    canvas.height = src.height;
+    canvas.getContext('2d').drawImage(src, 0, 0);
+  } else N.paint(canvas, notan.smooth, src.width, src.height, p);
+
+  cutInputs.forEach((el, i) => {
+    el.hidden = i >= p.cuts.length;
+    if (!el.hidden) el.value = p.cuts[i];
+  });
+  for (const b of $('n-tones').children) press(b, +b.dataset.v === p.tones);
+  press($('n-auto'), p.auto);
+  press($('n-invert'), p.invert);
+  press($('n-original'), notan.original);
+  $('n-simplify').value = p.simplify;
+  $('n-dark').value = p.dark;
+  $('n-light').value = p.light;
+  [...$('n-inks').children].forEach((b, i) => press(b, INKS[i][1] === p.dark && INKS[i][2] === p.light));
+  drawHistogram();
+}
+
+// Bars show how much of the photo has each brightness, in the tone it will become.
+function drawHistogram() {
+  const c = $('n-hist'), dpr = devicePixelRatio || 1;
+  const w = c.width = Math.round(c.clientWidth * dpr), h = c.height = Math.round(c.clientHeight * dpr);
+  if (!w || !notan.p) return;
+  const ctx = c.getContext('2d'), pad = 16 * dpr, step = (w - 2 * pad) / 256;
+  const top = Math.sqrt(Math.max(...notan.hist)), colours = N.palette(notan.p);
+  notan.hist.forEach((n, v) => {
+    const bar = (Math.sqrt(n) / top) * (h - 6 * dpr);
+    ctx.fillStyle = `rgb(${colours[v]})`;
+    ctx.fillRect(pad + v * step, h - bar, step + 0.6, bar);
+  });
+}
+new ResizeObserver(() => drawHistogram()).observe($('n-hist'));
+
+cutInputs.forEach((el, i) => el.addEventListener('input', () => {
+  const cuts = [...notan.p.cuts], GAP = 6;
+  const lo = i ? cuts[i - 1] + GAP : 1, hi = i < cuts.length - 1 ? cuts[i + 1] - GAP : 255;
+  cuts[i] = Math.max(lo, Math.min(hi, +el.value));
+  setNotan({ cuts, auto: false });
+}));
+for (const b of $('n-tones').children) b.onclick = () => setNotan({ tones: +b.dataset.v, auto: true });
+$('n-auto').onclick = () => setNotan({ auto: true });
+$('n-invert').onclick = () => setNotan({ invert: !notan.p.invert });
+$('n-simplify').oninput = e => setNotan({ simplify: +e.target.value });
+$('n-dark').oninput = e => setNotan({ dark: e.target.value });
+$('n-light').oninput = e => setNotan({ light: e.target.value });
+$('n-original').onclick = () => { notan.original = !notan.original; drawNotan(); };
+$('n-first').onclick = $('n-new').onclick = () => $('f-notan').click();
+
+async function fullNotan() {
+  const p = structuredClone(notan.p), src = await toCanvas(notan.blob, FULL);
+  const { width: w, height: h } = src;
+  N.paint(src, N.smooth(N.toGray(src), w, h, p.simplify), w, h, p);
+  return toBlob(src, 'image/png');
+}
+
+pick('f-notan', ([file]) => job('Could not open that photo.', async () => {
+  const blob = await importPhoto(file), old = notan.p;
+  await openNotan({
+    id: newId(), type: 'notan', photo: newId(), tones: old?.tones || 2, cuts: [], auto: true,
+    simplify: old?.simplify ?? 20, invert: false, dark: old?.dark || INKS[0][1], light: old?.light || INKS[0][2],
+  }, blob, true);
+  save('notan');
+  navigator.storage?.persist?.();
+}));
+
+$('n-save').onclick = () => job('Could not make the picture.', async () =>
+  deliver(await fullNotan(), `notan-${stamp()}.png`));
+
+$('n-collage').onclick = () => job('Could not add it to the collage.', async () => {
+  if (collage.p?.tiles.length >= C.MAX_TILES) return toast(`The collage is full (${C.MAX_TILES} photos).`);
+  await addTiles([await fullNotan()]);
+  show('collage');
+});
+
+// ---- Collage ----
+
+const BGS = [['White', '#ffffff'], ['Black', '#111111'], ['Grey', '#8a8a8a'], ['Cream', '#f0e7d6'], ['Indigo', '#1b2a49']];
+for (const [name, bg] of BGS) {
+  const b = document.createElement('button');
+  b.className = 'swatch';
+  b.ariaLabel = name;
+  b.style.background = bg;
+  b.onclick = () => setCollage({ bg });
+  $('c-bgs').append(b);
+}
+
+async function addTiles(blobs) {
+  const ready = [];
+  for (const blob of blobs) ready.push([newId(), blob, await toCanvas(blob, PREVIEW)]);
+  if (!collage.p) {
+    collage.fresh = new Map();
+    collage.p = { id: newId(), type: 'collage', layout: 0, shape: '1:1', gap: 25, round: 0, bg: '#ffffff', tiles: [] };
+  }
+  for (const [photo, blob, img] of ready) {
+    keep(photo, blob, img);
+    collage.p.tiles.push({ photo, zoom: 1, cx: 0.5, cy: 0.5 });
+  }
+  collage.p.layout = 0;
+  select(-1);
+  save('collage');
+}
+
+function keep(id, blob, img) {
+  collage.blobs.set(id, blob);
+  collage.img.set(id, img);
+  collage.fresh.set(id, blob);
+}
+
+async function openCollage(p) {
+  const img = new Map(), blobs = new Map();
+  for (const { photo } of p.tiles) {
+    blobs.set(photo, await store.photo(photo));
+    img.set(photo, await toCanvas(blobs.get(photo), PREVIEW));
+  }
+  await flush();
+  Object.assign(collage, { p, img, blobs, fresh: new Map() });
+  memo.set('collage', p.id);
+  select(-1);
+}
+
+function closeCollage() {
+  Object.assign(collage, { p: null, img: new Map(), blobs: new Map(), fresh: new Map() });
+  memo.set('collage', null);
+  select(-1);
+}
+
+function setCollage(change) {
+  Object.assign(collage.p, change);
+  drawCollage();
+  changed('collage');
+}
+
+function select(i) {
+  collage.sel = i;
+  collage.swapping = false;
+  drawCollage();
+}
+
+function drawCollage() {
+  const { p, sel } = collage;
+  $('c-empty').hidden = !!p;
+  $('c-editor').hidden = !p;
+  if (!p) return;
+
+  const stage = $('c-stage'), canvas = $('c-canvas'), dpr = Math.min(3, devicePixelRatio || 1);
+  const [aw, ah] = C.sizeFor(p.shape, 1000);
+  const k = Math.min((stage.clientWidth - 24) / aw, (stage.clientHeight - 24) / ah);
+  if (k > 0) {
+    const w = Math.round(aw * k), h = Math.round(ah * k);
+    canvas.style.width = w + 'px';
+    canvas.style.height = h + 'px';
+    if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+      canvas.width = Math.round(w * dpr);
+      canvas.height = Math.round(h * dpr);
+    }
+    const ctx = canvas.getContext('2d'), cells = C.cellsFor(p);
+    ctx.fillStyle = p.bg;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    p.tiles.forEach((t, i) => C.drawTile(ctx, p, t, collage.img.get(t.photo), tileRect(i, cells)));
+    if (sel >= 0) {
+      const r = tileRect(sel, cells);
+      for (const [colour, width] of [['#fff', 6], ['#111', 3]]) {
+        ctx.strokeStyle = colour;
+        ctx.lineWidth = width * dpr;
+        ctx.strokeRect(r.x + 3 * dpr, r.y + 3 * dpr, r.w - 6 * dpr, r.h - 6 * dpr);
+      }
+    }
+  }
+
+  $('c-main').classList.toggle('off', sel >= 0);
+  $('c-tile').classList.toggle('off', sel < 0);
+  if (sel >= 0) $('t-zoom').value = p.tiles[sel].zoom * 100;
+  $('c-hint').textContent = collage.swapping ? 'Now tap the photo to swap with.' : 'Drag to move the photo. Pinch to zoom.';
+  press($('t-swap'), collage.swapping);
+  $('t-swap').disabled = p.tiles.length < 2;
+  $('c-add').disabled = p.tiles.length >= C.MAX_TILES;
+  for (const b of $('c-shape').children) press(b, b.dataset.v === p.shape);
+  $('c-gap').value = p.gap;
+  $('c-round').value = p.round;
+  $('c-bg').value = p.bg;
+  [...$('c-bgs').children].forEach((b, i) => press(b, BGS[i][1] === p.bg));
+  drawLayouts();
+}
+
+const tileRect = (i, cells = C.cellsFor(collage.p)) => C.rectFor(cells[i], $('c-canvas').width, $('c-canvas').height, collage.p.gap);
+
+let layoutsFor = 0;
+function drawLayouts() {
+  const { p } = collage, box = $('c-layouts');
+  if (layoutsFor !== p.tiles.length) {
+    layoutsFor = p.tiles.length;
+    box.replaceChildren(...C.layouts(layoutsFor).map((cells, i) => {
+      const b = document.createElement('button'), ns = 'http://www.w3.org/2000/svg';
+      const svg = document.createElementNS(ns, 'svg');
+      svg.setAttribute('viewBox', '0 0 36 36');
+      for (const c of cells) {
+        const r = document.createElementNS(ns, 'rect');
+        const at = { x: c.x * 36 + 1, y: c.y * 36 + 1, width: c.w * 36 - 2, height: c.h * 36 - 2, class: 'ink' };
+        for (const key in at) r.setAttribute(key, at[key]);
+        svg.append(r);
+      }
+      b.className = 'layout';
+      b.ariaLabel = `Layout ${i + 1}`;
+      b.append(svg);
+      b.onclick = () => setCollage({ layout: i });
+      return b;
+    }));
+    box.scrollLeft = 0;
+  }
+  [...box.children].forEach((b, i) => press(b, i === p.layout));
+}
+new ResizeObserver(() => drawCollage()).observe($('c-stage'));
+
+// One finger moves a photo inside its frame, two fingers zoom it.
+const fingers = new Map();
+const canvas = $('c-canvas');
+const at = e => {
+  const b = canvas.getBoundingClientRect();
+  return { x: (e.clientX - b.left) * (canvas.width / b.width), y: (e.clientY - b.top) * (canvas.height / b.height) };
+};
+const spread = () => {
+  const [a, b] = [...fingers.values()];
+  return b ? { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, d: Math.hypot(a.x - b.x, a.y - b.y) } : { ...a, d: 0 };
+};
+
+canvas.addEventListener('pointerdown', e => {
+  if (fingers.size >= 2) return;
+  const pt = at(e);
+  if (!fingers.size) {
+    const cells = C.cellsFor(collage.p);
+    const hit = cells.findIndex((_, i) => {
+      const r = tileRect(i, cells);
+      return pt.x >= r.x && pt.x <= r.x + r.w && pt.y >= r.y && pt.y <= r.y + r.h;
+    });
+    if (collage.swapping && hit >= 0) {
+      const t = collage.p.tiles, s = collage.sel;
+      [t[s], t[hit]] = [t[hit], t[s]];
+      changed('collage');
+      return select(hit);
+    }
+    select(hit);
+    if (hit < 0) return;
+  }
+  canvas.setPointerCapture(e.pointerId);
+  fingers.set(e.pointerId, pt);
+});
+canvas.addEventListener('pointermove', e => {
+  if (!fingers.has(e.pointerId) || collage.sel < 0) return;
+  const before = spread();
+  fingers.set(e.pointerId, at(e));
+  const now = spread(), tile = collage.p.tiles[collage.sel];
+  if (before.d && now.d) tile.zoom = Math.min(5, Math.max(1, tile.zoom * (now.d / before.d)));
+  const img = collage.img.get(tile.photo), { s } = C.fit(tile, img, tileRect(collage.sel));
+  tile.cx -= (now.x - before.x) / (s * img.width);
+  tile.cy -= (now.y - before.y) / (s * img.height);
+  setCollage({});
+});
+for (const type of ['pointerup', 'pointercancel']) canvas.addEventListener(type, e => fingers.delete(e.pointerId));
+$('c-stage').addEventListener('pointerdown', e => { if (e.target === $('c-stage')) select(-1); });
+
+for (const b of $('c-shape').children) b.onclick = () => setCollage({ shape: b.dataset.v });
+$('c-gap').oninput = e => setCollage({ gap: +e.target.value });
+$('c-round').oninput = e => setCollage({ round: +e.target.value });
+$('c-bg').oninput = e => setCollage({ bg: e.target.value });
+$('c-first').onclick = $('c-add').onclick = () => $('f-collage').click();
+$('c-new').onclick = () => job('Could not start a new collage.', async () => {
+  await flush();
+  closeCollage();
+  toast('Your last collage is in Saved.');
+});
+
+const current = () => collage.p.tiles[collage.sel];
+$('t-zoom').oninput = e => { current().zoom = e.target.value / 100; setCollage({}); };
+$('t-swap').onclick = () => { collage.swapping = !collage.swapping; drawCollage(); };
+$('t-replace').onclick = () => $('f-replace').click();
+$('t-done').onclick = () => select(-1);
+$('t-remove').onclick = () => {
+  const { p } = collage;
+  if (p.tiles.length === 1) return toast('A collage needs at least one photo.');
+  p.tiles.splice(collage.sel, 1);
+  p.layout = 0;
+  select(-1);
+  changed('collage');
+};
+
+async function swapPhoto(tile, blob) {
+  const id = newId();
+  keep(id, blob, await toCanvas(blob, PREVIEW));
+  Object.assign(tile, { photo: id, zoom: 1, cx: 0.5, cy: 0.5 });
+  setCollage({});
+}
+$('t-rotate').onclick = () => job('Could not rotate the photo.', async () => {
+  const tile = current(), blob = collage.blobs.get(tile.photo), src = await toCanvas(blob, FULL);
+  const c = document.createElement('canvas');
+  c.width = src.height;
+  c.height = src.width;
+  const ctx = c.getContext('2d');
+  ctx.translate(c.width, 0);
+  ctx.rotate(Math.PI / 2);
+  ctx.drawImage(src, 0, 0);
+  await swapPhoto(tile, await toBlob(c, blob.type, 0.92));
+});
+pick('f-replace', ([file]) => job('Could not open that photo.', async () => {
+  const tile = current();
+  if (tile) await swapPhoto(tile, await importPhoto(file));
+}));
+
+pick('f-collage', files => job('Could not open those photos.', async () => {
+  const room = C.MAX_TILES - (collage.p?.tiles.length || 0), chosen = files.slice(0, room), blobs = [];
+  let failed = 0;
+  for (const [i, file] of chosen.entries()) {
+    if (chosen.length > 1) toast(`Adding photo ${i + 1} of ${chosen.length}`);
+    try { blobs.push(await importPhoto(file)); } catch (e) { console.error(e); failed++; }
+  }
+  if (blobs.length) await addTiles(blobs);
+  if (failed) toast(`${failed} of ${chosen.length} photos could not be opened.`);
+  else if (files.length > room) toast(`Added ${room}. A collage holds up to ${C.MAX_TILES} photos.`);
+  else $('toast').hidden = true;
+  navigator.storage?.persist?.();
+}));
+
+$('c-save').onclick = () => job('Could not make the picture.', async () => {
+  const p = structuredClone(collage.p);
+  const out = await C.render(p, FULL, t => toCanvas(collage.blobs.get(t.photo), FULL));
+  await deliver(await toBlob(out, 'image/jpeg', 0.93), `collage-${stamp()}.jpg`);
+});
+
+// ---- Saved ----
+
+let thumbs = [];
+async function drawSaved() {
+  await flush();
+  const all = (await store.list()).sort((a, b) => b.updated - a.updated);
+  thumbs.forEach(URL.revokeObjectURL);
+  thumbs = [];
+  $('s-none').hidden = all.length > 0;
+  $('s-export').disabled = !all.length;
+  $('s-list').replaceChildren(...all.map(p => {
+    const kind = p.type === 'notan' ? 'Notan' : 'Collage';
+    const when = new Date(p.updated).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+    const li = document.createElement('li'), open = document.createElement('button'), img = new Image();
+    img.src = URL.createObjectURL(p.thumb);
+    thumbs.push(img.src);
+    img.alt = '';
+    open.className = 'open';
+    open.ariaLabel = `Open ${kind.toLowerCase()} from ${when}`;
+    open.append(img);
+    open.onclick = () => job('Could not open it.', async () => { await openProject(p); show(p.type); });
+    const meta = document.createElement('div'), label = document.createElement('span'), del = document.createElement('button');
+    meta.className = 'meta';
+    label.textContent = `${kind}, ${when}`;
+    del.textContent = 'Delete';
+    del.ariaLabel = `Delete ${kind.toLowerCase()} from ${when}`;
+    del.onclick = () => {
+      if (!confirm(`Delete this ${kind.toLowerCase()}? This cannot be undone.`)) return;
+      job('Could not delete it.', async () => {
+        await store.remove(p);
+        if (editors[p.type].p?.id === p.id) p.type === 'notan' ? closeNotan() : closeCollage();
+        await drawSaved();
+      });
+    };
+    meta.append(label, del);
+    li.append(open, meta);
+    return li;
+  }));
+}
+
+function closeNotan() {
+  notan.p = null;
+  memo.set('notan', null);
+  $('n-empty').hidden = false;
+  $('n-editor').hidden = true;
+}
+
+async function openProject({ thumb, ...p }) {
+  if (p.type === 'notan') await openNotan(p, await store.photo(p.photo));
+  else await openCollage(p);
+}
+
+$('s-export').onclick = () => job('Could not make the backup.', async () => {
+  await flush();
+  const { blob } = await store.exportAll();
+  await deliver(blob, `picman-backup-${stamp()}.json`);
+});
+$('s-import').onclick = () => $('f-backup').click();
+pick('f-backup', ([file]) => job('That file is not a Picman backup, or it is damaged. Nothing was changed.', async () => {
+  await flush();
+  const count = await store.importAll(file);
+  for (const type in editors) {
+    const id = editors[type].p?.id, p = id && await store.get(id);
+    if (p && p.updated > editors[type].p.updated) await openProject(p);
+  }
+  await drawSaved();
+  toast(count ? `Restored ${count} ${count === 1 ? 'item' : 'items'}.` : 'Everything in that backup is already here.');
+}));
+
+// ---- Shell ----
+
+function pick(id, onFiles) {
+  $(id).addEventListener('change', e => {
+    const files = [...e.target.files];
+    e.target.value = '';
+    if (files.length) onFiles(files);
+  });
+}
+
+const tabs = [...document.querySelectorAll('nav button')];
+function show(view) {
+  for (const b of tabs) {
+    const on = b.dataset.view === view;
+    $('view-' + b.dataset.view).hidden = !on;
+    on ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current');
+  }
+  memo.set('view', view);
+  if (view === 'saved') drawSaved().catch(e => { console.error(e); toast('Could not read saved work on this phone.'); });
+}
+for (const b of tabs) b.onclick = () => show(b.dataset.view);
+
+async function start() {
+  const view = memo.get('view');
+  show(tabs.some(b => b.dataset.view === view) ? view : 'notan');
+  await job('Could not reopen your last work.', async () => {
+    await store.tidy();
+    for (const type in editors) {
+      const p = memo.get(type) && await store.get(memo.get(type));
+      if (p) await openProject(p);
+    }
+  });
+}
+start();
+
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(console.error);
