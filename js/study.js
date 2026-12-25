@@ -4,11 +4,13 @@
 import * as L from './lines.js';
 import * as K from './compare.js';
 import * as S from './sign.js';
+import { askCrop } from './crop.js';
+import { WHOLE } from './collage.js';
 import * as store from './store.js';
 
 const $ = id => document.getElementById(id);
 
-export function setupStudy({ FULL, PREVIEW, newId, press, memo, toast, job, toBlob, toCanvas, importPhoto, deliver, stamp, changed, save, flush, pick, swatches, signColours, signed }) {
+export function setupStudy({ FULL, PREVIEW, newId, press, memo, toast, job, toBlob, toCanvas, photoPart, importPhoto, deliver, stamp, changed, save, flush, pick, swatches, signColours, signed }) {
   const TOOLS = ['lines', 'compare'];
 
   // ---- Which tool ----
@@ -69,9 +71,9 @@ export function setupStudy({ FULL, PREVIEW, newId, press, memo, toast, job, toBl
 
   async function openLines(p, blob, isNew) {
     blob ||= await store.photo(p.photo);
-    const src = await toCanvas(blob, L.LOOK);
+    const src = await photoPart(blob, p.crop, L.LOOK);
     await flush();
-    Object.assign(lines, { p, src, strokes: null, original: false, signing: false, fresh: new Map(isNew ? [[p.photo, blob]] : []) });
+    Object.assign(lines, { p, blob, src, strokes: null, original: false, signing: false, fresh: new Map(isNew ? [[p.photo, blob]] : []) });
     memo.set('lines', p.id);
     $('l-empty').hidden = true;
     $('l-editor').hidden = false;
@@ -138,36 +140,48 @@ export function setupStudy({ FULL, PREVIEW, newId, press, memo, toast, job, toBl
     const blob = await importPhoto(file), old = lines.p;
     await openLines({
       id: newId(), type: 'lines', photo: newId(),
-      detail: old?.detail ?? 60, thick: old?.thick ?? 45, color: old?.color || PENS[0][1], sign: null,
+      detail: old?.detail ?? 60, thick: old?.thick ?? 45, color: old?.color || PENS[0][1], crop: { ...WHOLE }, sign: null,
     }, blob, true);
     save('lines');
     if (!lines.strokes?.length) toast('No clear lines in this photo. Try one with stronger light and dark.');
     navigator.storage?.persist?.();
   }));
 
+  $('l-crop').onclick = () => job('Could not crop the photo.', async () => {
+    const { p, blob, src } = lines, crop = await askCrop(await toCanvas(blob, PREVIEW), p.crop || WHOLE, 'Crop photo', 'Crop');
+    if (!crop) return;
+    const next = await photoPart(blob, crop, L.LOOK);
+    if (p.sign) p.sign = S.reshape(p.sign, [src.width, src.height], [next.width, next.height]);
+    Object.assign(lines, { src: next, strokes: null });
+    setLines({ crop });
+  });
+
   $('l-save').onclick = () => job('Could not make the picture.', async () =>
     deliver(await toBlob(await finished('lines'), 'image/png'), `lines-${stamp()}.png`));
 
   // ---- Compare my work ----
 
-  const compare = { p: null, img: new Map(), blobs: new Map(), fresh: new Map(), lining: false, signing: false, shape: null, open: openCompare, close: closeCompare, picture: paintedCompare };
+  const compare = { p: null, img: new Map(), blobs: new Map(), fresh: new Map(), lining: false, signing: false, part: null, shape: null, open: openCompare, close: closeCompare, picture: paintedCompare };
   const canvas = $('k-canvas'), ctx = canvas.getContext('2d');
   const photo = which => compare.img.get(compare.p[which]);
 
   async function openCompare(p) {
     const img = new Map(), blobs = new Map();
-    for (const id of store.photoIds(p)) {
+    p.crops ||= { ref: WHOLE, work: WHOLE };
+    for (const which of ['ref', 'work']) {
+      const id = p[which];
+      if (!id) continue;
       blobs.set(id, await store.photo(id));
-      img.set(id, await toCanvas(blobs.get(id), PREVIEW));
+      img.set(id, await photoPart(blobs.get(id), p.crops[which], PREVIEW));
     }
     await flush();
-    Object.assign(compare, { p, img, blobs, fresh: new Map(), lining: false, signing: false, shape: null });
+    Object.assign(compare, { p, img, blobs, fresh: new Map(), lining: false, signing: false, part: null, shape: null });
     memo.set('compare', p.id);
     drawCompare();
   }
 
   function closeCompare() {
-    Object.assign(compare, { p: null, img: new Map(), blobs: new Map(), fresh: new Map(), lining: false, signing: false, shape: null });
+    Object.assign(compare, { p: null, img: new Map(), blobs: new Map(), fresh: new Map(), lining: false, signing: false, part: null, shape: null });
     memo.set('compare', null);
     drawCompare();
   }
@@ -180,10 +194,11 @@ export function setupStudy({ FULL, PREVIEW, newId, press, memo, toast, job, toBl
   const setAlign = change => setCompare({ align: K.limit({ ...compare.p.align, ...change }) });
 
   // which is 'ref' or 'work'.
-  async function usePhoto(which, blob) {
-    const id = newId(), img = await toCanvas(blob, PREVIEW);
-    compare.p ||= { id: newId(), type: 'compare', ref: null, work: null, view: 'fade', fade: 50, wipe: 50, gray: false, align: { ...K.START }, sign: null };
+  async function usePhoto(which, blob, crop = WHOLE) {
+    const id = newId(), img = await photoPart(blob, crop, PREVIEW);
+    compare.p ||= { id: newId(), type: 'compare', ref: null, work: null, view: 'side', fade: 50, wipe: 50, gray: false, crops: { ref: WHOLE, work: WHOLE }, align: { ...K.START }, sign: null };
     compare.p[which] = id;
+    compare.p.crops = { ...compare.p.crops, [which]: crop };
     compare.img.set(id, img);
     compare.blobs.set(id, blob);
     compare.fresh.set(id, blob);
@@ -209,7 +224,7 @@ export function setupStudy({ FULL, PREVIEW, newId, press, memo, toast, job, toBl
   function paintedCompare() { return paintCompare(document.createElement('canvas'), 360, photo('ref'), photo('work')); }
 
   async function fullCompare() {
-    const { p, blobs } = compare, ref = await toCanvas(blobs.get(p.ref), FULL), work = await toCanvas(blobs.get(p.work), FULL);
+    const { p, blobs } = compare, ref = await photoPart(blobs.get(p.ref), p.crops.ref, FULL), work = await photoPart(blobs.get(p.work), p.crops.work, FULL);
     const long = p.view === 'side' ? FULL : Math.max(ref.width, ref.height, work.width, work.height);
     return paintCompare(document.createElement('canvas'), long, ref, work);
   }
@@ -238,12 +253,17 @@ export function setupStudy({ FULL, PREVIEW, newId, press, memo, toast, job, toBl
 
     const off = (id, hide) => $(id).classList.toggle('off', hide);
     showCompareSign();
-    off('k-main', !work || lining || compare.signing);
+    off('k-main', !work || lining || compare.signing || !!compare.part);
     off('k-line', !work || !lining);
-    off('k-step', !!work);
-    off('k-slide', !work || lining || compare.signing || p.view === 'side');
+    off('k-step', !!work || !!compare.part);
+    off('k-photo', !compare.part);
+    $('k-photo-name').textContent = compare.part === 'work' ? 'My work' : 'Reference';
+    off('k-slide', !work || lining || compare.signing || !!compare.part || p.view === 'side');
     for (const b of $('k-view').children) press(b, b.dataset.v === p.view);
-    $('k-slide-name').textContent = p.view === 'wipe' ? 'Wipe' : 'Fade';
+    const mine = Math.round(p.fade), fading = p.view === 'fade';
+    $('k-slide-ref').textContent = fading ? `Reference ${100 - mine}%` : 'Reference';
+    $('k-slide-work').textContent = fading ? `My work ${mine}%` : 'My work';
+    $('k-amount').ariaLabel = fading ? 'Fade from the reference to my work' : 'Move the line between the two';
     $('k-amount').value = p.view === 'wipe' ? p.wipe : p.fade;
     press($('k-gray'), p.gray);
     $('k-size').value = Math.log2(p.align.scale) * 100;
@@ -261,7 +281,7 @@ export function setupStudy({ FULL, PREVIEW, newId, press, memo, toast, job, toBl
     ctx.arc(x, y, 14 * dpr, 0, 7);
     ctx.fillStyle = '#ffffff';
     ctx.fill();
-    ctx.strokeStyle = '#161616';
+    ctx.strokeStyle = '#2447e6';
     ctx.lineWidth = 2.5 * dpr;
     ctx.lineCap = ctx.lineJoin = 'round';
     ctx.beginPath();
@@ -322,22 +342,42 @@ export function setupStudy({ FULL, PREVIEW, newId, press, memo, toast, job, toBl
   $('k-reset').onclick = () => setAlign(K.START);
   $('k-swap').onclick = () => {
     const { p } = compare;
-    setCompare({ align: K.swapped(p.align, photo('ref'), photo('work')), ref: p.work, work: p.ref });
+    setCompare({ align: K.swapped(p.align, photo('ref'), photo('work')), ref: p.work, work: p.ref, crops: { ref: p.crops.work, work: p.crops.ref } });
   };
+  // ---- One of the two photos: replace, crop or turn it ----
+
+  const openPart = part => { compare.part = part; compare.signing = false; drawCompare(); };
+  $('k-ref').onclick = $('k-step-ref').onclick = () => openPart('ref');
+  $('k-work').onclick = () => openPart('work');
+  $('k-photo-done').onclick = () => openPart(null);
+  $('k-replace').onclick = () => $('f-' + compare.part).click();
+  $('k-crop').onclick = () => job('Could not crop the photo.', async () => {
+    const { p, part, blobs } = compare, whole = await toCanvas(blobs.get(p[part]), PREVIEW);
+    const crop = await askCrop(whole, p.crops[part], part === 'ref' ? 'Crop reference' : 'Crop my work', 'Crop');
+    if (!crop) return;
+    const crops = { ...p.crops, [part]: crop };
+    let { align } = p;
+    if (p.work) {
+      const other = await toCanvas(blobs.get(part === 'ref' ? p.work : p.ref), PREVIEW), [ref, work] = part === 'ref' ? [whole, other] : [other, whole];
+      align = K.recropped(align, ref, work, p.crops, crops);
+    }
+    compare.img.set(p[part], await photoPart(blobs.get(p[part]), crop, PREVIEW));
+    setCompare({ crops, align });
+  });
   $('k-turn').onclick = () => job('Could not turn the photo.', async () => {
-    const blob = compare.blobs.get(compare.p.work), src = await toCanvas(blob, FULL), c = document.createElement('canvas');
+    const { p, part } = compare, blob = compare.blobs.get(p[part]), src = await toCanvas(blob, FULL), c = document.createElement('canvas');
     c.width = src.height;
     c.height = src.width;
-    const turned = c.getContext('2d');
+    const turned = c.getContext('2d'), old = p.crops[part];
     turned.translate(c.width, 0);
     turned.rotate(Math.PI / 2);
     turned.drawImage(src, 0, 0);
-    await usePhoto('work', await toBlob(c, 'image/jpeg', 0.92));
+    await usePhoto(part, await toBlob(c, 'image/jpeg', 0.92), { x: 1 - old.y - old.h, y: old.x, w: old.h, h: old.w });
     setCompare({});
   });
 
-  $('k-first').onclick = $('k-ref').onclick = () => $('f-ref').click();
-  $('k-add').onclick = $('k-work').onclick = () => $('f-work').click();
+  $('k-first').onclick = () => $('f-ref').click();
+  $('k-add').onclick = () => $('f-work').click();
   $('k-new').onclick = $('k-restart').onclick = () => job('Could not start a new comparison.', async () => {
     await flush();
     closeCompare();
@@ -348,8 +388,7 @@ export function setupStudy({ FULL, PREVIEW, newId, press, memo, toast, job, toBl
     pick('f-' + which, ([file]) => job('Could not open that photo.', async () => {
       await usePhoto(which, await importPhoto(file));
       compare.p.align = { ...K.START };
-      if (compare.p.work) lineUp(true); // a new photo has to be lined up again
-      else drawCompare();
+      drawCompare();
       save('compare');
       navigator.storage?.persist?.();
     }));

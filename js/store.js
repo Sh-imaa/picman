@@ -102,17 +102,17 @@ export function clean(p) {
     const cuts = Array.isArray(p.cuts) ? p.cuts.map(c => num(c, 1, 255, 128)).sort((a, b) => a - b) : [];
     const ok = cuts.length === tones - 1;
     // Work from before the Detail slider keeps "simplify" and its old look.
-    const look = Number.isFinite(p.detail) ? { detail: num(p.detail, 0, 100, 70) } : { simplify: num(p.simplify, 0, 100, 20) };
-    return { ...base, photo: String(p.photo), tones, cuts: ok ? cuts : [], auto: !ok || !!p.auto,
+    const look = Number.isFinite(p.detail) ? { detail: num(p.detail, 0, 100, 50) } : { simplify: num(p.simplify, 0, 100, 20) };
+    return { ...base, photo: String(p.photo), tones, crop: crop(p.crop), cuts: ok ? cuts : [], auto: !ok || !!p.auto,
       ...look, invert: !!p.invert, dark: hex(p.dark, '#111111'), light: hex(p.light, '#ffffff'), sign: cleanSign(p.sign) };
   }
   if (p.type === 'lines') {
-    return { ...base, photo: String(p.photo), detail: num(p.detail, 0, 100, 60), thick: num(p.thick, 0, 100, 45), color: hex(p.color, '#111111'), sign: cleanSign(p.sign) };
+    return { ...base, photo: String(p.photo), detail: num(p.detail, 0, 100, 60), thick: num(p.thick, 0, 100, 45), color: hex(p.color, '#111111'), crop: crop(p.crop), sign: cleanSign(p.sign) };
   }
   if (p.type === 'compare') {
     const a = p.align;
     return { ...base, ref: String(p.ref), work: p.work ? String(p.work) : null, // your own work may not be added yet
-      view: ['side', 'fade', 'wipe'].includes(p.view) ? p.view : 'fade', fade: num(p.fade, 0, 100, 50), wipe: num(p.wipe, 0, 100, 50), gray: !!p.gray,
+      view: ['side', 'fade', 'wipe'].includes(p.view) ? p.view : 'fade', fade: num(p.fade, 0, 100, 50), wipe: num(p.wipe, 0, 100, 50), gray: !!p.gray, crops: { ref: crop(p.crops?.ref), work: crop(p.crops?.work) },
       align: { x: num(a?.x, -1, 1, 0), y: num(a?.y, -1, 1, 0), scale: num(a?.scale, 0.2, 5, 1), angle: num(a?.angle, -20, 20, 0) }, sign: cleanSign(p.sign) };
   }
   if (p.type === 'collage' && Array.isArray(p.tiles) && p.tiles.length >= 1 && p.tiles.length <= 9) {

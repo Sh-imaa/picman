@@ -45,7 +45,23 @@ export function draw(ctx, p, W, H, ref, work) {
         ctx.beginPath();
         ctx.rect((W * p.wipe) / 100, 0, W, H);
         ctx.clip();
-      } else ctx.globalAlpha = p.fade / 100;
+      } else {
+        // Where the work does not reach, the reference fades to white paper, so
+        // the two ends are only the reference and only the work.
+        ctx.globalAlpha = p.fade / 100;
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(0, 0, W, H);
+        const a = (p.align.angle * Math.PI) / 180, m = [Math.cos(a) * s, Math.sin(a) * s];
+        [[-1, -1], [1, -1], [1, 1], [-1, 1]].forEach(([sx, sy], i) => {
+          const x = (sx * work.width) / 2, y = (sy * work.height) / 2;
+          ctx[i ? 'lineTo' : 'moveTo'](W / 2 + p.align.x * L + x * m[0] - y * m[1], H / 2 + p.align.y * L + x * m[1] + y * m[0]);
+        });
+        ctx.closePath();
+        ctx.clip('evenodd');
+        ctx.fillRect(0, 0, W, H);
+        ctx.restore();
+      }
       ctx.translate(W / 2 + p.align.x * L, H / 2 + p.align.y * L);
       ctx.rotate((p.align.angle * Math.PI) / 180);
       ctx.scale(s, s);
@@ -76,4 +92,15 @@ export function swapped(align, ref, work) {
     x: (x * Math.cos(a) - y * Math.sin(a)) / L, y: (x * Math.sin(a) + y * Math.cos(a)) / L,
     scale: 1 / s / fitScale(work, ref), angle: -align.angle,
   });
+}
+
+// Cropping either photo leaves the two lined up as they were. ref and work are the
+// whole photos; before and after are their crops, { ref, work }.
+export function recropped(align, ref, work, before, after) {
+  const part = (img, c) => ({ width: img.width * c.w, height: img.height * c.h, x: img.width * (c.x + c.w / 2), y: img.height * (c.y + c.h / 2) });
+  const [r1, w1, r2, w2] = [part(ref, before.ref), part(work, before.work), part(ref, after.ref), part(work, after.work)];
+  const long = r => Math.max(r.width, r.height), s = fitScale(r1, w1) * align.scale, a = (align.angle * Math.PI) / 180;
+  const dx = (w2.x - w1.x) * s, dy = (w2.y - w1.y) * s;
+  const x = r1.x + align.x * long(r1) + dx * Math.cos(a) - dy * Math.sin(a), y = r1.y + align.y * long(r1) + dx * Math.sin(a) + dy * Math.cos(a);
+  return limit({ x: (x - r2.x) / long(r2), y: (y - r2.y) / long(r2), scale: s / fitScale(r2, w2), angle: align.angle });
 }

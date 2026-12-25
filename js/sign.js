@@ -365,7 +365,7 @@ export function signDrag(canvas, on) {
     if (!on.get() || !on.selected()) return;
     const ctx = canvas.getContext('2d'), { k } = view(), r = frameOf(rect(), k);
     if (!Number.isFinite(k)) return; // not on screen
-    for (const [colour, width] of [['#ffffff', 5], ['#161616', 2.5]]) {
+    for (const [colour, width] of [['#ffffff', 5], ['#2447e6', 2.5]]) {
       ctx.strokeStyle = colour;
       ctx.lineWidth = width * k;
       ctx.strokeRect(r.x, r.y, r.w, r.h);

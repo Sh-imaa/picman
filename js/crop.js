@@ -63,7 +63,7 @@ function draw() {
   ctx.scale(dpr, dpr);
   ctx.drawImage(img, at.x, at.y, at.w, at.h);
   const r = { x: at.x + frame.x * at.w, y: at.y + frame.y * at.h, w: frame.w * at.w, h: frame.h * at.h };
-  ctx.fillStyle = 'rgba(16,16,16,.66)';
+  ctx.fillStyle = 'rgba(10,12,28,.66)';
   ctx.beginPath();
   ctx.rect(0, 0, W, H);
   ctx.rect(r.x, r.y, r.w, r.h);

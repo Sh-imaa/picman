@@ -1,4 +1,4 @@
-// Notan maths: photo -> brightness -> simplified -> a few flat tones -> clean shapes.
+// Notan maths: photo -> brightness -> strokes that follow the form -> a few flat tones.
 // Work saved before the Detail slider has no p.detail. It keeps the old maths
 // (blur, then plain cuts), so it looks the same when opened again.
 
@@ -23,12 +23,16 @@ export function toGray(canvas, p) {
 }
 
 // Half-size copy, for quick updates while a slider moves.
-export function half(gray, w, h) {
-  const hw = w >> 1, hh = h >> 1, out = new Uint8Array(hw * hh);
-  for (let y = 0, i = 0; y < hh; y++) {
-    for (let x = 0, j = y * 2 * w; x < hw; x++, i++, j += 2) out[i] = (gray[j] + gray[j + 1] + gray[j + w] + gray[j + w + 1] + 2) >> 2;
-  }
-  return out;
+export function half({ base, edge, w, h }) {
+  const hw = w >> 1, hh = h >> 1;
+  const shrink = src => {
+    const out = new Float32Array(hw * hh);
+    for (let y = 0, i = 0; y < hh; y++) {
+      for (let x = 0, j = y * 2 * w; x < hw; x++, i++, j += 2) out[i] = (src[j] + src[j + 1] + src[j + w] + src[j + w + 1]) / 4;
+    }
+    return out;
+  };
+  return { base: shrink(base), edge: shrink(edge), w: hw, h: hh };
 }
 
 // Average of the r neighbours on each side. r can be a fraction, so a small
@@ -68,81 +72,93 @@ function blurDown(src, dst, w, h, r) {
   }
 }
 
-// Averages each pixel only with near ones of a similar tone in the guide, so
-// edges stay crisp. The sums live in a coarse grid of x, y and tone (a bilateral
-// grid), which keeps it quick. cell and range are the grid steps.
-function flatten(gray, guide, w, h, cell, range) {
-  const gw = Math.ceil(w / cell) + 3, gh = Math.ceil(h / cell) + 3, gd = Math.ceil(256 / range) + 3;
-  const X = 2, Y = X * gw, Z = Y * gh;
-  let grid = new Float32Array(Z * gd), spare = new Float32Array(Z * gd);
+// Three passes come close to a soft, round (Gaussian) blur.
+const soft = (src, w, h, sigma) => blur(src, w, h, (Math.sqrt(4 * sigma * sigma + 1) - 1) / 2, 3);
+
+// Which way the form runs at each pixel: along the hair, the lips, the edge of a sleeve.
+function direction(gray, w, h, unit) {
+  const g = soft(gray, w, h, 1.2 * unit), n = g.length;
+  let xx = new Float32Array(n), xy = new Float32Array(n), yy = new Float32Array(n);
   for (let y = 0, i = 0; y < h; y++) {
-    const row = Math.floor(y / cell + 1.5) * Y;
+    const up = y ? -w : 0, down = y < h - 1 ? w : 0;
     for (let x = 0; x < w; x++, i++) {
-      const at = (guide[i] / range + 1.5 | 0) * Z + row + (x / cell + 1.5 | 0) * X;
-      grid[at] += gray[i];
-      grid[at + 1]++;
+      const l = x ? -1 : 0, r = x < w - 1 ? 1 : 0;
+      const gx = g[i + up + r] - g[i + up + l] + 2 * (g[i + r] - g[i + l]) + g[i + down + r] - g[i + down + l];
+      const gy = g[i + down + l] - g[i + up + l] + 2 * (g[i + down] - g[i + up]) + g[i + down + r] - g[i + up + r];
+      xx[i] = gx * gx; xy[i] = gx * gy; yy[i] = gy * gy;
     }
   }
-  for (const s of [X, Y, Z]) {
-    for (let i = s; i < grid.length - s; i++) spare[i] = grid[i - s] + 2 * grid[i] + grid[i + s];
-    [grid, spare] = [spare, grid];
+  [xx, xy, yy] = [xx, xy, yy].map(v => soft(v, w, h, 4 * unit));
+  const dir = new Float32Array(2 * n);
+  for (let i = 0; i < n; i++) {
+    const a = Math.atan2(2 * xy[i], xx[i] - yy[i]) / 2 + Math.PI / 2;
+    dir[2 * i] = Math.cos(a);
+    dir[2 * i + 1] = Math.sin(a);
   }
-  const out = new Float32Array(gray.length);
+  return dir;
+}
+
+// Smooths both maps along the form only, like a brush stroke. Shapes get clean
+// flowing outlines and pointed ends, and nothing is blurred across an edge.
+function stroke(base, edge, dir, w, h, sigma) {
+  const n = base.length, two = new Float32Array(2 * n), out = [new Float32Array(n), new Float32Array(n)];
+  for (let i = 0; i < n; i++) { two[2 * i] = base[i]; two[2 * i + 1] = edge[i]; }
+  const STEP = 1.5, weights = Array.from({ length: Math.ceil((1.9 * sigma) / STEP) }, (_, k) => Math.exp(-(((k + 1) * STEP) ** 2) / (2 * sigma * sigma)));
+  const right = w - 1.001, bottom = h - 1.001;
   for (let y = 0, i = 0; y < h; y++) {
-    const fy = y / cell + 1, y0 = Math.floor(fy), v = fy - y0, row = y0 * Y;
     for (let x = 0; x < w; x++, i++) {
-      const fx = x / cell + 1, x0 = fx | 0, u = fx - x0;
-      const fz = guide[i] / range + 1, z0 = fz | 0, t = fz - z0;
-      const a = z0 * Z + row + x0 * X, b = a + Y, c = a + Z, d = c + Y, q = 1 - u;
-      const ka = (1 - v) * (1 - t), kb = v * (1 - t), kc = (1 - v) * t, kd = v * t;
-      const n = q * (ka * grid[a + 1] + kb * grid[b + 1] + kc * grid[c + 1] + kd * grid[d + 1])
-        + u * (ka * grid[a + 3] + kb * grid[b + 3] + kc * grid[c + 3] + kd * grid[d + 3]);
-      const sum = q * (ka * grid[a] + kb * grid[b] + kc * grid[c] + kd * grid[d])
-        + u * (ka * grid[a + 2] + kb * grid[b + 2] + kc * grid[c + 2] + kd * grid[d + 2]);
-      out[i] = n > 1e-4 ? sum / n : guide[i];
+      let a = two[2 * i], b = two[2 * i + 1], sum = 1;
+      for (let way = -1; way <= 1; way += 2) {
+        let fx = x, fy = y, dx = dir[2 * i] * way, dy = dir[2 * i + 1] * way;
+        for (const weight of weights) {
+          fx += dx * STEP; fy += dy * STEP;
+          if (fx < 0 || fy < 0 || fx > right || fy > bottom) break;
+          const x0 = fx | 0, y0 = fy | 0, u = fx - x0, v = fy - y0, p = 2 * (y0 * w + x0), q = p + 2 * w;
+          const k00 = (1 - u) * (1 - v), k10 = u * (1 - v), k01 = (1 - u) * v, k11 = u * v;
+          a += weight * (k00 * two[p] + k10 * two[p + 2] + k01 * two[q] + k11 * two[q + 2]);
+          b += weight * (k00 * two[p + 1] + k10 * two[p + 3] + k01 * two[q + 1] + k11 * two[q + 3]);
+          sum += weight;
+          const at = 2 * ((fy + 0.5 | 0) * w + (fx + 0.5 | 0)), nx = dir[at], ny = dir[at + 1], turn = nx * dx + ny * dy < 0 ? -1 : 1;
+          dx = nx * turn; dy = ny * turn;
+        }
+      }
+      out[0][i] = a / sum;
+      out[1][i] = b / sum;
     }
   }
   return out;
 }
 
-// How much to simplify, from 1 (a few bold shapes) down to 0.15. Never 0: speckle is not notan.
-const lessOf = p => 1 - 0.85 * p.detail / 100;
-
-// The brightness map that gets split into tones.
-// All sizes are relative to picture size, so quick and full versions match.
+// What the tones are made from: base is the light and dark, edge is what the
+// features add to it. This is the slow part, done once per photo. Detail only
+// changes how much of edge is used. Sizes are relative to the picture.
 export function smooth(gray, w, h, p) {
-  const long = Math.max(w, h), out = new Uint8Array(gray.length);
+  const long = Math.max(w, h);
   if (isOld(p)) {
     const r = Math.round((p.simplify / 100) * 0.02 * long);
-    if (!r) return gray;
-    const a = blur(gray, w, h, r, 3);
-    for (let i = 0; i < out.length; i++) out[i] = a[i] + 0.5;
-    return out;
+    return { base: r ? blur(gray, w, h, r, 3).map(v => v + 0.5 | 0) : gray, w, h };
   }
-  // Blur away texture smaller than the chosen detail, then bring the real
-  // edges of what is left back from the photo (a "rolling guidance" filter).
-  const less = lessOf(p), unit = long / 1000;
-  let a = blur(gray, w, h, (less ** 1.5 * 10 + 0.6) * unit, 2);
-  for (let pass = 0; pass < 2; pass++) a = flatten(gray, a, w, h, (5 + less * 9) * unit, 11 + less * 9);
-  // Take off part of the slow change in light across the picture, so one split
-  // can suit both its bright side and its dim side.
-  const near = blur(a, w, h, 0.12 * long, 2);
+  // Take off a little of the slow change in light across the picture, so one
+  // split suits both its bright side and its dim side.
+  const unit = long / 1000, far = soft(gray, w, h, 0.12 * long), even = new Float32Array(gray.length);
   let mean = 0;
-  for (let i = 0; i < near.length; i++) mean += near[i] / near.length;
-  for (let i = 0; i < out.length; i++) out[i] = Math.max(0, Math.min(255, a[i] - 0.4 * (near[i] - mean) + 0.5));
-  return out;
+  for (let i = 0; i < far.length; i++) mean += far[i] / far.length;
+  for (let i = 0; i < even.length; i++) even[i] = gray[i] - 0.25 * (far[i] - mean);
+  const near = soft(even, w, h, 1.6 * unit), wide = soft(even, w, h, 2.56 * unit);
+  for (let i = 0; i < wide.length; i++) wide[i] = near[i] - wide[i];
+  const [base, edge] = stroke(near, wide, direction(gray, w, h, unit), w, h, 6.7 * unit);
+  return { base, edge, w, h };
 }
 
-export function histogram(gray) {
+export function histogram({ base }) {
   const hist = new Uint32Array(256);
-  for (let i = 0; i < gray.length; i++) hist[gray[i]]++;
+  for (let i = 0; i < base.length; i++) hist[Math.max(0, Math.min(255, base[i] | 0))]++;
   return hist;
 }
 
 // Multi-level Otsu: the splits that separate the tone groups best.
 // best[b] is the top score for the bins before b, adding one tone at a time.
 export function autoCuts(hist, p) {
-  if (p.tones === 2 && !isOld(p)) return [balancedCut(hist)];
   const B = isOld(p) ? 64 : 128, size = 256 / B, P = new Float64Array(B + 1), S = new Float64Array(B + 1);
   for (let b = 0; b < B; b++) {
     let n = 0;
@@ -170,21 +186,6 @@ export function autoCuts(hist, p) {
   const cuts = [];
   for (let b = B; from.length;) cuts.unshift(b = from.pop()[b]);
   return cuts.map(c => c * size);
-}
-
-// One split for two tones: the same idea, but leaning to an even share of light
-// and dark, so a picture is not nearly all black or all white without good reason.
-function balancedCut(hist) {
-  let all = 0, sum = 0, n = 0, s = 0, best = -1, cut = 128;
-  hist.forEach((k, v) => { all += k; sum += k * v; });
-  for (let v = 1; v < 256; v++) {
-    n += hist[v - 1];
-    s += hist[v - 1] * (v - 1);
-    if (!n || n === all) continue;
-    const share = n / all, gap = (sum - s) / (all - n) - s / n, t = (share * (1 - share)) ** 1.2 * gap * gap;
-    if (t > best) { best = t; cut = v; }
-  }
-  return cut;
 }
 
 // ---- Clean shapes ----
@@ -235,49 +236,67 @@ function wide(tone, w, h, r) {
   return core.map(d => +(d <= 3 * r + 3));
 }
 
-// The tone of each pixel, 0 for the darkest, tidied into shapes you could cut from paper.
-export function shapes(smooth, w, h, p) {
-  const { cuts } = p, top = cuts.length, tone = new Uint8Array(smooth.length);
-  const step = Uint8Array.from({ length: 256 }, (_, v) => cuts.filter(c => v >= c).length);
-  for (let i = 0; i < tone.length; i++) tone[i] = step[smooth[i]];
-  if (isOld(p)) return tone;
-  const long = Math.max(w, h), less = lessOf(p);
+// The tone of each pixel, 0 for the darkest. near tells how far each pixel is from
+// the outline of each tone, in pixels, for drawing smooth edges at any size.
+export function shapes({ base, edge, w, h }, p) {
+  const { cuts } = p, top = cuts.length, n = w * h, tone = new Uint8Array(n);
+  const level = v => { let t = 0; while (t < top && v >= cuts[t]) t++; return t; };
+  if (isOld(p)) {
+    for (let i = 0; i < n; i++) tone[i] = level(base[i]);
+    return { tone, w, h };
+  }
+  const long = Math.max(w, h), more = p.detail / 100, k = (top > 1 ? 12 : 30) * more ** 1.6, f = new Float32Array(n);
+  for (let i = 0; i < n; i++) tone[i] = level(f[i] = base[i] + k * edge[i]);
 
   // Between dark and light there is always a thin line of grey. It is only the
   // edge, not a tone of its own, so give it to the shapes on either side.
   if (top > 1) {
-    const mark = wide(tone, w, h, 0.004 * long);
-    for (let i = 0; i < tone.length; i++) if (tone[i] && tone[i] < top && !mark[i]) tone[i] = GONE;
+    const mark = wide(tone, w, h, 0.003 * long);
+    for (let i = 0; i < n; i++) if (tone[i] && tone[i] < top && !mark[i]) tone[i] = GONE;
     fill(tone, w, h);
   }
 
-  // Drop small islands and holes. Faint ones go first: a pixel close to the split
-  // counts for less, so a small shape stays only if the photo shows it clearly.
-  // Scratches go too, because only parts with some width count at all.
-  const least = 0.005 * 10 ** (-1.8 * (1 - less)) * tone.length, CLEAR = 20;
-  const body = wide(tone, w, h, 0.0018 * long), seen = new Uint8Array(tone.length), list = new Int32Array(tone.length);
-  const weight = Array.from({ length: top + 1 }, (_, t) => Float32Array.from({ length: 256 }, (_, v) =>
-    Math.max(0, Math.min(CLEAR, t ? v - cuts[t - 1] : CLEAR, t < top ? cuts[t] - v : CLEAR)) / CLEAR));
-  const out = tone.slice();
-  for (let start = 0; start < tone.length; start++) {
+  // Drop specks.
+  const least = 0.003 * 10 ** (-2.2 * more) * (top > 1 ? 2 : 1) * n, seen = new Uint8Array(n), list = new Int32Array(n), out = tone.slice();
+  for (let start = 0; start < n; start++) {
     if (seen[start]) continue;
     const t = tone[start];
-    let end = 1, size = 0;
+    let end = 1;
     list[0] = start;
     seen[start] = 1;
     for (let at = 0; at < end; at++) {
       const i = list[at], x = i % w;
-      if (body[i]) size += weight[t][smooth[i]];
       if (x && !seen[i - 1] && tone[i - 1] === t) { seen[i - 1] = 1; list[end++] = i - 1; }
       if (x < w - 1 && !seen[i + 1] && tone[i + 1] === t) { seen[i + 1] = 1; list[end++] = i + 1; }
       if (i >= w && !seen[i - w] && tone[i - w] === t) { seen[i - w] = 1; list[end++] = i - w; }
-      if (i + w < tone.length && !seen[i + w] && tone[i + w] === t) { seen[i + w] = 1; list[end++] = i + w; }
+      if (i + w < n && !seen[i + w] && tone[i + w] === t) { seen[i + w] = 1; list[end++] = i + w; }
     }
-    // Never drop the last shape, or a plain photo would have nothing left.
-    if (size < least && end < tone.length / 2) for (let at = 0; at < end; at++) out[list[at]] = GONE;
+    if (end < least) for (let at = 0; at < end; at++) out[list[at]] = GONE;
   }
   fill(out, w, h);
+  return { tone: out, near: cuts.map((c, i) => (top > 1 ? roundOff(out, w, h, i + 1, long) : outline(f, out, w, h, c))), w, h };
+}
+
+// Two tones: the outline runs exactly where the split falls, so points stay pointed.
+function outline(f, tone, w, h, cut) {
+  const out = new Float32Array(f.length);
+  for (let y = 0, i = 0; y < h; y++) {
+    const up = y ? -w : 0, down = y < h - 1 ? w : 0;
+    for (let x = 0; x < w; x++, i++) {
+      const l = x ? -1 : 0, r = x < w - 1 ? 1 : 0, side = tone[i] ? 1 : -1, d = f[i] - cut, wrong = j => (f[j] >= cut) !== tone[j] > 0;
+      // In and around a dropped speck there is no outline.
+      if (wrong(i) || wrong(i + l) || wrong(i + r) || wrong(i + up) || wrong(i + down)) { out[i] = 2 * side; continue; }
+      const gx = (f[i + r] - f[i + l]) / (r - l || 1), gy = (f[i + down] - f[i + up]) / ((down - up) / w || 1);
+      out[i] = Math.max(-2, Math.min(2, d / (Math.sqrt(gx * gx + gy * gy) + 1e-3)));
+    }
+  }
   return out;
+}
+
+// More tones: blur the shape a little and take the halfway line.
+function roundOff(tone, w, h, t, long) {
+  const r = 0.0014 * long;
+  return blur(tone.map(v => v >= t), w, h, r, 2).map(v => (v - 0.5) * (2 * r + 1));
 }
 
 const rgb = hex => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
@@ -294,34 +313,30 @@ export function palette(p) {
 }
 
 // Draws the shapes at any size, W x H, with smooth outlines.
-export function paint(canvas, tone, w, h, p, W = w, H = h) {
+export function paint(canvas, { tone, near, w, h }, p, W = w, H = h) {
   canvas.width = W;
   canvas.height = H;
   const ctx = canvas.getContext('2d'), img = ctx.createImageData(W, H), top = p.tones - 1;
   const bytes = new Uint8Array(4), word = new Uint32Array(bytes.buffer), px = new Uint32Array(img.data.buffer);
   // MIX steps from each tone to the next, for the pixels an outline runs through.
-  const MIX = isOld(p) ? 1 : 32, [from, to] = p.invert ? [p.light, p.dark] : [p.dark, p.light], a = rgb(from), b = rgb(to);
+  const MIX = near ? 32 : 1, [from, to] = p.invert ? [p.light, p.dark] : [p.dark, p.light], a = rgb(from), b = rgb(to);
   const lut = Uint32Array.from({ length: top * MIX + 1 }, (_, k) => {
     bytes.set([...a.map((x, i) => Math.round(x + (b[i] - x) * (k / (top * MIX)))), 255]);
     return word[0];
   });
-  if (isOld(p)) for (let i = 0; i < px.length; i++) px[i] = lut[tone[i]];
+  if (!near) for (let i = 0; i < px.length; i++) px[i] = lut[tone[i]];
   else {
-    const level = new Float32Array(W * H), r = (0.001 + 0.002 * lessOf(p)) * Math.max(w, h);
-    // Blurring a shape and taking the halfway line rounds off its jagged outline.
-    // The line falls between pixels, so a bigger picture gets a finer outline.
-    const sharp = (2 * r + 1) * (W / w) / 1.2;
+    const level = new Float32Array(W * H), scale = W / w;
     const cols = Array.from({ length: W }, (_, x) => Math.max(0, Math.min(w - 1, (x + 0.5) * w / W - 0.5)));
     const left = Uint16Array.from(cols), right = left.map(x => Math.min(w - 1, x + 1)), part = Float32Array.from(cols, (x, i) => x - left[i]);
-    for (let t = 1; t <= top; t++) {
-      const f = blur(tone.map(v => v >= t), w, h, r, 2);
+    for (const f of near) {
       for (let y = 0, i = 0; y < H; y++) {
         const fy = Math.max(0, Math.min(h - 1, (y + 0.5) * h / H - 0.5)), y0 = fy | 0, v = fy - y0;
         const row = y0 * w, below = Math.min(h - 1, y0 + 1) * w;
         for (let x = 0; x < W; x++, i++) {
           const x0 = left[x], x1 = right[x], u = part[x];
           const at = (f[row + x0] * (1 - u) + f[row + x1] * u) * (1 - v) + (f[below + x0] * (1 - u) + f[below + x1] * u) * v;
-          level[i] += Math.max(0, Math.min(1, (at - 0.5) * sharp + 0.5));
+          level[i] += Math.max(0, Math.min(1, at * scale + 0.5));
         }
       }
     }
