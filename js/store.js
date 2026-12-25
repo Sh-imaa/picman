@@ -90,6 +90,7 @@ const crop = c => {
   return { x: num(c?.x, 0, 1 - w, 0), y: num(c?.y, 0, 1 - h, 0), w, h };
 };
 const box = b => (b ? { cx: num(b.cx, 0, 1, 0.5), cy: num(b.cy, 0, 1, 0.5), w: num(b.w, 0.01, 4, 0.4), h: num(b.h, 0.01, 4, 0.4) } : null);
+const placed = a => ({ x: num(a?.x, -3, 3, 0), y: num(a?.y, -3, 3, 0), scale: num(a?.scale, 0.2, 5, 1), angle: num(a?.angle, -20, 20, 0) }); // see compare.js
 const hex = (v, d) => (/^#[0-9a-f]{6}$/i.test(v) ? v : d);
 
 // Rebuild each project field by field, so a damaged file cannot break the app.
@@ -110,10 +111,9 @@ export function clean(p) {
     return { ...base, photo: String(p.photo), detail: num(p.detail, 0, 100, 60), thick: num(p.thick, 0, 100, 45), color: hex(p.color, '#111111'), crop: crop(p.crop), sign: cleanSign(p.sign) };
   }
   if (p.type === 'compare') {
-    const a = p.align;
     return { ...base, ref: String(p.ref), work: p.work ? String(p.work) : null, // your own work may not be added yet
       view: ['side', 'fade', 'wipe'].includes(p.view) ? p.view : 'fade', fade: num(p.fade, 0, 100, 50), wipe: num(p.wipe, 0, 100, 50), gray: !!p.gray, crops: { ref: crop(p.crops?.ref), work: crop(p.crops?.work) },
-      align: { x: num(a?.x, -1, 1, 0), y: num(a?.y, -1, 1, 0), scale: num(a?.scale, 0.2, 5, 1), angle: num(a?.angle, -20, 20, 0) }, sign: cleanSign(p.sign) };
+      align: placed(p.align), frames: { ref: placed(p.frames?.ref), work: placed(p.frames?.work) }, sign: cleanSign(p.sign) };
   }
   if (p.type === 'collage' && Array.isArray(p.tiles) && p.tiles.length >= 1 && p.tiles.length <= 9) {
     return { ...base, layout: Math.round(num(p.layout, 0, 99, 0)), bg: hex(p.bg, '#ffffff'),

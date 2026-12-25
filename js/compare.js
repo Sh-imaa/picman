@@ -1,13 +1,15 @@
 // Compare geometry and drawing: a reference photo, and the artist's own work laid over it.
-// Moves are fractions of the reference's longest side, so preview and saved picture match.
+// p.align places the work over the reference. p.frames places each photo in its own half
+// when they are side by side. Moves are fractions of the longest side of the reference,
+// or of that half, so preview and saved picture match.
 
 export const START = { x: 0, y: 0, scale: 1, angle: 0 };
-export const MAX_ANGLE = 20, MIN_SCALE = 0.2, MAX_SCALE = 5;
+export const MAX_ANGLE = 20, MIN_SCALE = 0.2, MAX_SCALE = 5, MAX_MOVE = 3;
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 const GAP = 0.03;
 
 export const limit = a => ({
-  x: clamp(a.x, -1, 1), y: clamp(a.y, -1, 1),
+  x: clamp(a.x, -MAX_MOVE, MAX_MOVE), y: clamp(a.y, -MAX_MOVE, MAX_MOVE),
   scale: clamp(a.scale, MIN_SCALE, MAX_SCALE), angle: clamp(a.angle, -MAX_ANGLE, MAX_ANGLE),
 });
 
@@ -27,15 +29,50 @@ export function sizeFor(p, ref, work, long) {
   return [Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k))];
 }
 
-export function draw(ctx, p, W, H, ref, work) {
+// The part of a W by H picture that holds the reference or the work.
+export function place(p, ref, work, W, H, which) {
+  if (!work || p.view !== 'side') return { x: 0, y: 0, w: W, h: H };
+  const s = sides(ref, work), k = W / s.w, [x, y, w, h] = s[which].map(v => v * k);
+  return { x, y, w, h };
+}
+
+// Follows the fingers: from and to are their middle { x, y } measured from the centre,
+// k is how far they spread and turn how many degrees they twisted.
+export function moved(was, from, to, k = 1, turn = 0) {
+  const { scale, angle } = limit({ ...was, scale: was.scale * k, angle: was.angle + turn });
+  const s = scale / was.scale, a = ((angle - was.angle) * Math.PI) / 180, x = (was.x - from.x) * s, y = (was.y - from.y) * s;
+  return { x: to.x + x * Math.cos(a) - y * Math.sin(a), y: to.y + x * Math.sin(a) + y * Math.cos(a), scale, angle };
+}
+
+// Leaves enough of a photo inside its space to see it and take hold of it.
+export function keep(a, space, img) {
+  a = limit(a);
+  const L = Math.max(space.w, space.h), s = Math.min(space.w / img.width, space.h / img.height) * a.scale;
+  const reach = (room, size) => ((room + size) / 2 - Math.min(room, size) * 0.3) / L;
+  const x = reach(space.w, img.width * s), y = reach(space.h, img.height * s);
+  return { ...a, x: clamp(a.x, -x, x), y: clamp(a.y, -y, y) };
+}
+
+function drawFramed(ctx, img, r, a) {
+  const L = Math.max(r.w, r.h), w = r.w * a.scale, h = r.h * a.scale;
   ctx.save();
-  ctx.imageSmoothingQuality = 'high';
+  ctx.beginPath();
+  ctx.rect(r.x, r.y, r.w, r.h);
+  ctx.clip();
+  ctx.translate(r.x + r.w / 2 + a.x * L, r.y + r.h / 2 + a.y * L);
+  ctx.rotate((a.angle * Math.PI) / 180);
+  ctx.drawImage(img, -w / 2, -h / 2, w, h);
+  ctx.restore();
+}
+
+export function draw(ctx, p, W, H, ref, work, quality = 'high') {
+  ctx.save();
+  ctx.imageSmoothingQuality = quality;
   ctx.fillStyle = '#ffffff';
   ctx.fillRect(0, 0, W, H);
   if (work && p.view === 'side') {
-    const s = sides(ref, work), k = W / s.w;
-    ctx.drawImage(ref, ...s.ref.map(v => v * k));
-    ctx.drawImage(work, ...s.work.map(v => v * k));
+    drawFramed(ctx, ref, place(p, ref, work, W, H, 'ref'), p.frames.ref);
+    drawFramed(ctx, work, place(p, ref, work, W, H, 'work'), p.frames.work);
   } else {
     ctx.drawImage(ref, 0, 0, W, H);
     if (work) {
