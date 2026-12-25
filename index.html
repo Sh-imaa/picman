@@ -124,76 +124,48 @@
     </div>
   </section>
 
-  <section id="view-study" class="view" aria-label="Study" hidden>
-    <div class="row tools">
-      <div class="seg" id="st-tools" role="group" aria-label="Study tool">
-        <button data-v="lines">Line drawing</button><button data-v="compare">Compare my work</button>
-      </div>
+  <section id="view-compare" class="view" aria-label="Compare" hidden>
+    <div class="empty" id="k-empty">
+      <svg class="mark" viewBox="0 0 100 100" aria-hidden="true"><path class="blue" d="m8 16 52-6 7 62-52 6z"/><path class="sun" d="M37 25a17 17 0 1 0 .1 0z"/><path class="rose" d="m38 34 54-2 2 60-54 2z"/><path d="M66 45a17 17 0 1 0 .1 0z" fill="none" stroke="#fff" stroke-width="3" stroke-dasharray="7 5" stroke-linecap="round"/></svg>
+      <h2>Check your drawing</h2><p>Lay your own work over the reference and see what to fix.</p>
+      <button class="primary" id="k-first"><svg class="i" aria-hidden="true"><use href="#i-photo"/></svg>Choose the reference</button>
     </div>
-    <div class="view" id="st-lines">
-      <div class="empty" id="l-empty">
-        <svg class="mark" viewBox="0 0 100 100" aria-hidden="true"><path class="blue" d="m8 10 74-4 5 84-74 4z"/><path class="paper" d="m16 18 60-3 4 67-60 3z"/><path d="M28 72c2-16 8-20 14-22-7-5-7-20 5-23s19 12 10 23c8 2 13 8 14 20M35 72h30M40 38c4-4 9-3 14-1" fill="none" stroke="#171a33" stroke-width="2.4" stroke-linecap="round"/><path class="sun" d="m92 34 6 5-30 38-9 4 3-9z"/><path class="rose" d="m92 34 3-4 6 5-3 4z"/></svg>
-        <h2>From photo to outline</h2><p>Get clean lines to print, trace or draw from.</p>
-        <button class="primary" id="l-first"><svg class="i" aria-hidden="true"><use href="#i-photo"/></svg>Choose a photo</button>
-      </div>
-      <div class="editor" id="l-editor" hidden>
-        <div class="stage"><canvas id="l-canvas" role="img" aria-label="Line drawing preview"></canvas></div>
-        <div class="panel stack" id="l-panel"><div class="sheet" id="l-main">
-          <label class="slider"><span>Detail</span><input type="range" id="l-detail" min="0" max="100"></label>
-          <label class="slider"><span>Thickness</span><input type="range" id="l-thick" min="0" max="100"></label>
-          <div class="row swatches">
-            <div class="scroll" id="l-pens" role="group" aria-label="Line colour"></div>
-            <input type="color" id="l-color" aria-label="Line colour">
+    <div class="editor" id="k-editor" hidden>
+      <div class="stage" id="k-stage"><canvas id="k-canvas" tabindex="0" role="application" aria-label="Comparison preview"></canvas></div>
+      <div class="panel stack" id="k-panel">
+        <div class="sheet" id="k-main">
+          <div class="seg" id="k-view" role="group" aria-label="How to compare">
+            <button data-v="side">Side by side</button><button data-v="fade">Overlay</button><button data-v="wipe">Wipe</button>
+          </div>
+          <div class="sliders">
+            <div class="stack">
+              <div class="sheet slider" id="k-slide"><span id="k-slide-ref"></span><input type="range" id="k-amount" min="0" max="100"><span id="k-slide-work"></span></div>
+              <div class="sheet" id="k-pick"><div class="seg" role="group" aria-label="Photo to move and resize">
+                <button data-part="ref">Reference</button><button data-part="work">My work</button>
+              </div></div>
+            </div>
+            <div class="slider"><span>Size</span><input type="range" id="k-size" min="-232" max="232"><span id="k-size-now" aria-hidden="true"></span></div>
+            <div class="slider"><span>Rotate</span><input type="range" id="k-angle" min="-20" max="20" step="0.1"><span id="k-angle-now" aria-hidden="true"></span></div>
           </div>
           <div class="row actions">
-            <button id="l-new" class="tool"><svg class="i" aria-hidden="true"><use href="#i-new"/></svg><span>New</span></button><button id="l-original" class="tool"><svg class="i" aria-hidden="true"><use href="#i-eye"/></svg><span>Original</span></button><button id="l-crop" class="tool"><svg class="i" aria-hidden="true"><use href="#i-crop"/></svg><span>Crop</span></button><button id="l-sign" class="tool"><svg class="i" aria-hidden="true"><use href="#i-sign"/></svg><span>Sign</span></button><button id="l-save" class="primary"><svg class="i" aria-hidden="true"><use href="#i-save"/></svg>Save</button>
+            <button id="k-reset" class="tool"><svg class="i" aria-hidden="true"><use href="#i-reset"/></svg><span>Reset</span></button><button id="k-gray" class="tool"><svg class="i" aria-hidden="true"><use href="#i-gray"/></svg><span>Black and white</span></button><button id="k-sign" class="tool"><svg class="i" aria-hidden="true"><use href="#i-sign"/></svg><span>Sign</span></button><button id="k-photos" class="tool"><svg class="i" aria-hidden="true"><use href="#i-photo"/></svg><span>Photos</span></button><button id="k-save" class="primary"><svg class="i" aria-hidden="true"><use href="#i-save"/></svg>Save</button>
           </div>
-        </div></div>
-      </div>
-    </div>
-    <div class="view" id="st-compare" hidden>
-      <div class="empty" id="k-empty">
-        <svg class="mark" viewBox="0 0 100 100" aria-hidden="true"><path class="blue" d="m8 16 52-6 7 62-52 6z"/><path class="sun" d="M37 25a17 17 0 1 0 .1 0z"/><path class="rose" d="m38 34 54-2 2 60-54 2z"/><path d="M66 45a17 17 0 1 0 .1 0z" fill="none" stroke="#fff" stroke-width="3" stroke-dasharray="7 5" stroke-linecap="round"/></svg>
-        <h2>Check your drawing</h2><p>Lay your own work over the reference and see what to fix.</p>
-        <button class="primary" id="k-first"><svg class="i" aria-hidden="true"><use href="#i-photo"/></svg>Choose the reference</button>
-      </div>
-      <div class="editor" id="k-editor" hidden>
-        <div class="stage" id="k-stage"><canvas id="k-canvas" tabindex="0" role="application" aria-label="Comparison preview"></canvas></div>
-        <div class="panel stack" id="k-panel">
-          <div class="sheet" id="k-main">
-            <div class="seg" id="k-view" role="group" aria-label="How to compare">
-              <button data-v="side">Side by side</button><button data-v="fade">Overlay</button><button data-v="wipe">Wipe</button>
-            </div>
-            <div class="sliders">
-              <div class="stack">
-                <div class="sheet slider" id="k-slide"><span id="k-slide-ref"></span><input type="range" id="k-amount" min="0" max="100"><span id="k-slide-work"></span></div>
-                <div class="sheet" id="k-pick"><div class="seg" role="group" aria-label="Photo to move and resize">
-                  <button data-part="ref">Reference</button><button data-part="work">My work</button>
-                </div></div>
-              </div>
-              <div class="slider"><span>Size</span><input type="range" id="k-size" min="-232" max="232"><span id="k-size-now" aria-hidden="true"></span></div>
-              <div class="slider"><span>Rotate</span><input type="range" id="k-angle" min="-20" max="20" step="0.1"><span id="k-angle-now" aria-hidden="true"></span></div>
-            </div>
-            <div class="row actions">
-              <button id="k-reset" class="tool"><svg class="i" aria-hidden="true"><use href="#i-reset"/></svg><span>Reset</span></button><button id="k-gray" class="tool"><svg class="i" aria-hidden="true"><use href="#i-gray"/></svg><span>Black and white</span></button><button id="k-sign" class="tool"><svg class="i" aria-hidden="true"><use href="#i-sign"/></svg><span>Sign</span></button><button id="k-photos" class="tool"><svg class="i" aria-hidden="true"><use href="#i-photo"/></svg><span>Photos</span></button><button id="k-save" class="primary"><svg class="i" aria-hidden="true"><use href="#i-save"/></svg>Save</button>
-            </div>
+        </div>
+        <div class="sheet" id="k-photo">
+          <div class="seg" id="k-part" role="group" aria-label="Photo to change">
+            <button data-part="ref">Reference</button><button data-part="work">My work</button>
           </div>
-          <div class="sheet" id="k-photo">
-            <div class="seg" id="k-part" role="group" aria-label="Photo to change">
-              <button data-part="ref">Reference</button><button data-part="work">My work</button>
-            </div>
-            <div class="row actions">
-              <button id="k-replace" class="tool"><svg class="i" aria-hidden="true"><use href="#i-photo"/></svg><span>Replace</span></button><button id="k-crop" class="tool"><svg class="i" aria-hidden="true"><use href="#i-crop"/></svg><span>Crop</span></button><button id="k-turn" class="tool"><svg class="i" aria-hidden="true"><use href="#i-rotate"/></svg><span>Turn</span></button>
-            </div>
-            <div class="row actions">
-              <button id="k-new" class="tool"><svg class="i" aria-hidden="true"><use href="#i-new"/></svg><span>New</span></button><button id="k-swap" class="tool"><svg class="i" aria-hidden="true"><use href="#i-swap"/></svg><span>Swap</span></button><button id="k-photo-done" class="primary"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg>Done</button>
-            </div>
+          <div class="row actions">
+            <button id="k-replace" class="tool"><svg class="i" aria-hidden="true"><use href="#i-photo"/></svg><span>Replace</span></button><button id="k-crop" class="tool"><svg class="i" aria-hidden="true"><use href="#i-crop"/></svg><span>Crop</span></button><button id="k-turn" class="tool"><svg class="i" aria-hidden="true"><use href="#i-rotate"/></svg><span>Turn</span></button>
           </div>
-          <div class="sheet" id="k-step">
-            <p class="hint">Now add a photo of your own drawing or painting.</p>
-            <div class="row actions">
-              <button id="k-restart" class="tool"><svg class="i" aria-hidden="true"><use href="#i-new"/></svg><span>New</span></button><button id="k-step-ref" class="tool"><svg class="i" aria-hidden="true"><use href="#i-photo"/></svg><span>Reference</span></button><button id="k-add" class="primary"><svg class="i" aria-hidden="true"><use href="#i-photo"/></svg>Add my work</button>
-            </div>
+          <div class="row actions">
+            <button id="k-new" class="tool"><svg class="i" aria-hidden="true"><use href="#i-new"/></svg><span>New</span></button><button id="k-swap" class="tool"><svg class="i" aria-hidden="true"><use href="#i-swap"/></svg><span>Swap</span></button><button id="k-photo-done" class="primary"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg>Done</button>
+          </div>
+        </div>
+        <div class="sheet" id="k-step">
+          <p class="hint">Now add a photo of your own drawing or painting.</p>
+          <div class="row actions">
+            <button id="k-restart" class="tool"><svg class="i" aria-hidden="true"><use href="#i-new"/></svg><span>New</span></button><button id="k-step-ref" class="tool"><svg class="i" aria-hidden="true"><use href="#i-photo"/></svg><span>Reference</span></button><button id="k-add" class="primary"><svg class="i" aria-hidden="true"><use href="#i-photo"/></svg>Add my work</button>
           </div>
         </div>
       </div>
@@ -220,7 +192,7 @@
 <nav aria-label="Sections">
   <button data-view="notan"><b><svg class="i" aria-hidden="true"><use href="#i-notan"/></svg></b><span>Notan</span></button>
   <button data-view="collage"><b><svg class="i" aria-hidden="true"><use href="#i-collage"/></svg></b><span>Collage</span></button>
-  <button data-view="study"><b><svg class="i" aria-hidden="true"><use href="#i-study"/></svg></b><span>Study</span></button>
+  <button data-view="compare"><b><svg class="i" aria-hidden="true"><use href="#i-study"/></svg></b><span>Compare</span></button>
   <button data-view="saved"><b><svg class="i" aria-hidden="true"><use href="#i-saved"/></svg></b><span>Saved</span></button>
 </nav>
 
@@ -258,7 +230,6 @@
 <input type="file" id="f-notan" accept="image/*" hidden>
 <input type="file" id="f-collage" accept="image/*" multiple hidden>
 <input type="file" id="f-replace" accept="image/*" hidden>
-<input type="file" id="f-lines" accept="image/*" hidden>
 <input type="file" id="f-ref" accept="image/*" hidden>
 <input type="file" id="f-work" accept="image/*" hidden>
 <input type="file" id="f-backup" accept="application/json,.json" hidden>

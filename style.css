@@ -52,10 +52,9 @@ button:disabled{opacity:.4}
 .empty button{min-height:58px;font-size:18px;border-radius:18px;margin-top:10px}
 .empty button+button{min-height:50px;margin-top:0}
 
-.tools{padding:10px 14px;width:100%;max-width:560px;margin:0 auto}
 .stage{flex:1;min-height:0;position:relative;overflow:hidden}
-#n-canvas,#l-canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
-#n-canvas,#l-canvas{touch-action:pinch-zoom}
+#n-canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
+#n-canvas{touch-action:pinch-zoom}
 #c-canvas,#k-canvas{position:absolute;inset:0;margin:auto;touch-action:none;box-shadow:0 3px 14px rgb(0 0 0/.22)}
 
 .panel{padding:12px 14px 8px;width:100%;max-width:560px;margin:0 auto;display:flex;flex-direction:column;gap:8px;

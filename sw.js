@@ -2,7 +2,7 @@
 // copy in the background. A new deploy shows up the second time you open the app.
 const CACHE = 'picman-shell';
 const FILES = ['./', 'style.css', 'js/app.js', 'js/notan.js', 'js/collage.js', 'js/crop.js', 'js/sign.js', 'js/store.js',
-  'js/study.js', 'js/lines.js', 'js/compare.js',
+  'js/compare.js', 'js/compare-view.js',
   'manifest.webmanifest',
   'fonts/bricolage-grotesque.woff2', 'fonts/dm-serif-display.woff2', 'fonts/caveat.woff2', 'fonts/anton.woff2', 'fonts/shrikhand.woff2', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
 

@@ -1,7 +1,6 @@
-// The Study tab: line drawings, and comparing your own work with the reference.
-// app.js passes in the shared tools and adds what this returns to its editors.
+// The Compare tab: your own work next to, or over, the reference.
+// app.js passes in the shared tools and adds the editor this returns to its own.
 
-import * as L from './lines.js';
 import * as K from './compare.js';
 import * as S from './sign.js';
 import { askCrop } from './crop.js';
@@ -10,25 +9,8 @@ import * as store from './store.js';
 
 const $ = id => document.getElementById(id);
 
-export function setupStudy({ FULL, PREVIEW, newId, press, memo, toast, job, toBlob, toCanvas, photoPart, importPhoto, deliver, stamp, changed, save, flush, pick, swatches, signColours, signed }) {
-  const TOOLS = ['lines', 'compare'];
-
-  // ---- Which tool ----
-
-  function show(tool) {
-    for (const b of $('st-tools').children) press(b, b.dataset.v === tool);
-    for (const t of TOOLS) $('st-' + t).hidden = t !== tool;
-    memo.set('study', tool);
-  }
-  for (const b of $('st-tools').children) b.onclick = () => show(b.dataset.v);
-
-  // Every picture this tab saves passes through here, finished and at full size.
-  async function finished(type) {
-    await S.loadFonts(); // for a typed signature
-    return type === 'lines' ? fullLines() : fullCompare();
-  }
-
-  // ---- Signing, the same way in both tools ----
+export function setupCompare({ FULL, PREVIEW, newId, press, memo, toast, job, toBlob, toCanvas, photoPart, importPhoto, deliver, stamp, changed, save, flush, pick, signColours, signed }) {
+  // ---- Signing ----
 
   // on has: canvas, button, panel, hidden() while the sign must not be touched, set(change), draw(), paint().
   function signing(ed, on) {
@@ -45,7 +27,6 @@ export function setupStudy({ FULL, PREVIEW, newId, press, memo, toast, job, toBl
     });
     on.panel.append(controls.el);
     on.button.onclick = async () => {
-      ed.original = false;
       if (ed.p.sign) return select(true);
       const mark = await S.getMark();
       if (!mark) return;
@@ -62,102 +43,6 @@ export function setupStudy({ FULL, PREVIEW, newId, press, memo, toast, job, toBl
       frame();
     };
   }
-
-  // ---- Line drawing ----
-
-  const PENS = [['Black', '#111111'], ['Grey', '#8a8a8a'], ['Sepia', '#6b3f22'], ['Red', '#b5402c'], ['Blue', '#2447e6'], ['Light blue', '#8fc7ea']];
-  const lines = { p: null, src: null, strokes: null, fresh: new Map(), original: false, signing: false, open: openLines, close: closeLines, picture: paintedLines };
-  swatches($('l-pens'), PENS, color => setLines({ color }));
-
-  async function openLines(p, blob, isNew) {
-    blob ||= await store.photo(p.photo);
-    const src = await photoPart(blob, p.crop, L.LOOK);
-    await flush();
-    Object.assign(lines, { p, blob, src, strokes: null, original: false, signing: false, fresh: new Map(isNew ? [[p.photo, blob]] : []) });
-    memo.set('lines', p.id);
-    $('l-empty').hidden = true;
-    $('l-editor').hidden = false;
-    drawLines();
-  }
-
-  function closeLines() {
-    Object.assign(lines, { p: null, src: null, strokes: null });
-    memo.set('lines', null);
-    $('l-empty').hidden = false;
-    $('l-editor').hidden = true;
-  }
-
-  function setLines(change) {
-    Object.assign(lines.p, change);
-    lines.original = false;
-    drawSoon();
-    changed('lines');
-  }
-
-  // Finding the strokes is the slow part. It happens once per photo, when first needed.
-  function paintLines(canvas, long) {
-    const { p, src } = lines, k = long / Math.max(src.width, src.height);
-    lines.strokes ||= L.findLines(src);
-    L.drawLines(canvas, lines.strokes, Math.max(1, Math.round(src.width * k)), Math.max(1, Math.round(src.height * k)), p);
-    S.drawSign(canvas.getContext('2d'), p.sign, canvas.width, canvas.height);
-    return canvas;
-  }
-  function paintedLines() { return paintLines(document.createElement('canvas'), PREVIEW); }
-  function fullLines() { return paintLines(document.createElement('canvas'), FULL); }
-
-  let waiting = 0;
-  function drawSoon() {
-    waiting ||= requestAnimationFrame(() => { waiting = 0; drawLines(); });
-  }
-
-  function drawLines() {
-    const { p, src, original } = lines, canvas = $('l-canvas');
-    if (!p || !canvas.clientWidth) return; // drawn when the tab is opened
-    if (original) {
-      canvas.width = src.width;
-      canvas.height = src.height;
-      canvas.getContext('2d').drawImage(src, 0, 0);
-    } else paintLines(canvas, L.LOOK);
-    showLinesSign();
-    $('l-main').classList.toggle('off', lines.signing);
-    $('l-detail').value = p.detail;
-    $('l-thick').value = p.thick;
-    $('l-color').value = p.color;
-    [...$('l-pens').children].forEach((b, i) => press(b, PENS[i][1] === p.color));
-    press($('l-original'), original);
-  }
-  const showLinesSign = signing(lines, { canvas: $('l-canvas'), button: $('l-sign'), panel: $('l-panel'),
-    hidden: () => lines.original, set: setLines, draw: () => { lines.original = false; drawLines(); }, paint: paintedLines });
-  new ResizeObserver(() => drawLines()).observe($('l-canvas'));
-
-  $('l-detail').oninput = e => setLines({ detail: +e.target.value });
-  $('l-thick').oninput = e => setLines({ thick: +e.target.value });
-  $('l-color').oninput = e => setLines({ color: e.target.value });
-  $('l-original').onclick = () => { lines.original = !lines.original; lines.signing = false; drawLines(); };
-  $('l-first').onclick = $('l-new').onclick = () => $('f-lines').click();
-
-  pick('f-lines', ([file]) => job('Could not open that photo.', async () => {
-    const blob = await importPhoto(file), old = lines.p;
-    await openLines({
-      id: newId(), type: 'lines', photo: newId(),
-      detail: old?.detail ?? 60, thick: old?.thick ?? 45, color: old?.color || PENS[0][1], crop: { ...WHOLE }, sign: null,
-    }, blob, true);
-    save('lines');
-    if (!lines.strokes?.length) toast('No clear lines in this photo. Try one with stronger light and dark.');
-    navigator.storage?.persist?.();
-  }));
-
-  $('l-crop').onclick = () => job('Could not crop the photo.', async () => {
-    const { p, blob, src } = lines, crop = await askCrop(await toCanvas(blob, PREVIEW), p.crop || WHOLE, 'Crop photo', 'Crop');
-    if (!crop) return;
-    const next = await photoPart(blob, crop, L.LOOK);
-    if (p.sign) p.sign = S.reshape(p.sign, [src.width, src.height], [next.width, next.height]);
-    Object.assign(lines, { src: next, strokes: null });
-    setLines({ crop });
-  });
-
-  $('l-save').onclick = () => job('Could not make the picture.', async () =>
-    deliver(await toBlob(await finished('lines'), 'image/png'), `lines-${stamp()}.png`));
 
   // ---- Compare my work ----
 
@@ -247,6 +132,7 @@ export function setupStudy({ FULL, PREVIEW, newId, press, memo, toast, job, toBl
   function paintedCompare() { return paintCompare(document.createElement('canvas'), 360, photo('ref'), photo('work')); }
 
   async function fullCompare() {
+    await S.loadFonts(); // for a typed signature
     const { p, blobs } = compare, ref = await photoPart(blobs.get(p.ref), p.crops.ref, FULL), work = await photoPart(blobs.get(p.work), p.crops.work, FULL);
     const long = p.view === 'side' ? FULL : Math.max(ref.width, ref.height, work.width, work.height);
     return paintCompare(document.createElement('canvas'), long, ref, work);
@@ -462,8 +348,7 @@ export function setupStudy({ FULL, PREVIEW, newId, press, memo, toast, job, toBl
   }
 
   $('k-save').onclick = () => job('Could not make the picture.', async () =>
-    deliver(await toBlob(await finished('compare'), 'image/jpeg', 0.93), `compare-${stamp()}.jpg`));
+    deliver(await toBlob(await fullCompare(), 'image/jpeg', 0.93), `compare-${stamp()}.jpg`));
 
-  show(TOOLS.includes(memo.get('study')) ? memo.get('study') : 'lines');
-  return { show, redraw: () => { drawLines(); drawCompare(); }, editors: { lines, compare } };
+  return { editor: compare, redraw: drawCompare };
 }

@@ -3,7 +3,7 @@ import * as C from './collage.js';
 import * as store from './store.js';
 import { askCrop } from './crop.js';
 import * as S from './sign.js';
-import { setupStudy } from './study.js';
+import { setupCompare } from './compare-view.js';
 
 const $ = id => document.getElementById(id);
 const FULL = 2400;     // longest side kept and exported, in pixels
@@ -905,11 +905,11 @@ $('c-save').onclick = async () => {
   });
 };
 
-// ---- Study ----
+// ---- Compare ----
 
-const study = setupStudy({ FULL, PREVIEW, newId, press, memo, toast, job, toBlob, toCanvas, photoPart, importPhoto, deliver, stamp, changed, save, flush, pick, swatches, signColours: BGS, signed });
-Object.assign(editors, study.editors);
-S.loadFonts().then(() => { drawNotan(); study.redraw(); });
+const compare = setupCompare({ FULL, PREVIEW, newId, press, memo, toast, job, toBlob, toCanvas, photoPart, importPhoto, deliver, stamp, changed, save, flush, pick, signColours: BGS, signed });
+editors.compare = compare.editor;
+S.loadFonts().then(() => { drawNotan(); compare.redraw(); });
 
 // ---- Saved ----
 
@@ -933,10 +933,11 @@ async function drawSaved() {
     open.className = 'open';
     open.ariaLabel = `Open ${kind.toLowerCase()} from ${when}`;
     open.append(img);
-    open.onclick = () => job('Could not open it.', async () => {
+    // Line drawing is no longer in the app. Its saved pictures stay until deleted.
+    if (!editors[p.type]) open.onclick = () => toast('Line drawing is no longer in Picman, so this cannot be opened.');
+    else open.onclick = () => job('Could not open it.', async () => {
       await openProject(p);
-      if (study.editors[p.type]) study.show(p.type);
-      show(study.editors[p.type] ? 'study' : p.type);
+      show(p.type);
     });
     const meta = document.createElement('div'), label = document.createElement('span'), del = document.createElement('button');
     meta.className = 'meta';
@@ -947,7 +948,7 @@ async function drawSaved() {
       if (!confirm(`Delete this ${kind.toLowerCase()}? This cannot be undone.`)) return;
       job('Could not delete it.', async () => {
         await store.remove(p);
-        if (editors[p.type].p?.id === p.id) editors[p.type].close ? editors[p.type].close() : p.type === 'notan' ? closeNotan() : closeCollage();
+        if (editors[p.type]?.p?.id === p.id) editors[p.type].close ? editors[p.type].close() : p.type === 'notan' ? closeNotan() : closeCollage();
         await drawSaved();
       });
     };
