@@ -117,7 +117,7 @@ const stamp = () => {
 
 // ---- Saving as you go ----
 
-const notan = { p: null, blob: null, src: null, map: null, small: null, shape: null, hist: null, fresh: new Map(), original: false, signing: false };
+const notan = { p: null, blob: null, src: null, gray: null, smooth: null, hist: null, fresh: new Map(), original: false, signing: false };
 const collage = { p: null, img: new Map(), blobs: new Map(), fresh: new Map(), sel: null, swapping: false, guides: null, tab: 'layout' };
 const editors = { notan, collage };
 const timers = {};
@@ -160,7 +160,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) flush
 // ---- Notan ----
 
 const INKS = [
-  ['Black', '#000000', '#ffffff'], ['Sumi', '#26221e', '#f0e7d6'], ['Indigo', '#1b2a49', '#e9eef4'],
+  ['Black', '#111111', '#ffffff'], ['Sumi', '#26221e', '#f0e7d6'], ['Indigo', '#1b2a49', '#e9eef4'],
   ['Sepia', '#432818', '#f3dfc1'], ['Pine', '#16352c', '#e6e6cf'], ['Plum', '#451a34', '#f5dfe0'],
 ];
 const cutInputs = [...$('n-cuts').querySelectorAll('input')];
@@ -177,7 +177,9 @@ for (const [name, dark, light] of INKS) {
 async function openNotan(p, blob, isNew) {
   const src = await photoPart(blob, p.crop, PREVIEW);
   await flush();
-  Object.assign(notan, { p, blob, src, original: false, signing: false, fresh: new Map(isNew ? [[p.photo, blob]] : []) });
+  Object.assign(notan, { p, blob, src, gray: N.toGray(src), original: false, signing: false, fresh: new Map(isNew ? [[p.photo, blob]] : []) });
+  // Work from a later look has just been brought back to this one: refresh its thumbnail too.
+  if (!p.cuts.length) changed('notan');
   smoothNotan();
   memo.set('notan', p.id);
   $('n-empty').hidden = true;
@@ -185,28 +187,16 @@ async function openNotan(p, blob, isNew) {
   drawNotan();
 }
 
-// The slow part, needed again only when the photo or its crop changes.
 function smoothNotan() {
-  const { p, src } = notan, { width: w, height: h } = src;
-  notan.map = N.smooth(N.toGray(src, p), w, h, p);
-  notan.small = N.isOld(p) || Math.max(w, h) < 700 ? notan.map : N.half(notan.map);
-  notan.hist = N.histogram(notan.map);
-  if (p.auto) p.cuts = N.autoCuts(notan.hist, p);
-  shapeNotan();
+  const { p, src, gray } = notan;
+  notan.smooth = N.smooth(gray, src.width, src.height, p.simplify);
+  notan.hist = N.histogram(notan.smooth);
+  if (p.auto) p.cuts = N.autoCuts(notan.hist, p.tones);
 }
 
-// "quick" is for while a finger is on a slider: half size, so phones keep up.
-function shapeNotan(quick) {
-  notan.shape = N.shapes(quick ? notan.small : notan.map, notan.p);
-}
-
-function setNotan(change, quick) {
-  const { p } = notan, old = N.isOld(p);
-  Object.assign(p, change);
-  if (change.auto) p.cuts = N.autoCuts(notan.hist, p);
-  // Moving Detail brings work from before that slider to the new look.
-  if (old && 'detail' in change) { p.auto = true; smoothNotan(); }
-  else if ('detail' in change || 'cuts' in change || change.auto) shapeNotan(quick);
+function setNotan(change) {
+  Object.assign(notan.p, change);
+  if ('simplify' in change || change.auto) smoothNotan();
   notan.original = false;
   drawNotan();
   changed('notan');
@@ -214,7 +204,7 @@ function setNotan(change, quick) {
 
 function paintedNotan() {
   const c = document.createElement('canvas');
-  N.paint(c, notan.shape, notan.p);
+  N.paint(c, notan.smooth, notan.src.width, notan.src.height, notan.p);
   S.drawSign(c.getContext('2d'), notan.p.sign, c.width, c.height);
   return c;
 }
@@ -228,7 +218,7 @@ function drawNotan() {
     canvas.height = src.height;
     canvas.getContext('2d').drawImage(src, 0, 0);
   } else {
-    N.paint(canvas, notan.shape, p);
+    N.paint(canvas, notan.smooth, src.width, src.height, p);
     S.drawSign(canvas.getContext('2d'), p.sign, canvas.width, canvas.height);
     drawSignFrame();
   }
@@ -244,7 +234,7 @@ function drawNotan() {
   press($('n-auto'), p.auto);
   press($('n-invert'), p.invert);
   press($('n-original'), notan.original);
-  $('n-detail').value = p.detail ?? 100 - p.simplify;
+  $('n-simplify').value = p.simplify;
   $('n-dark').value = p.dark;
   $('n-light').value = p.light;
   [...$('n-inks').children].forEach((b, i) => press(b, INKS[i][1] === p.dark && INKS[i][2] === p.light));
@@ -270,39 +260,32 @@ cutInputs.forEach((el, i) => el.addEventListener('input', () => {
   const cuts = [...notan.p.cuts], GAP = 6;
   const lo = i ? cuts[i - 1] + GAP : 1, hi = i < cuts.length - 1 ? cuts[i + 1] - GAP : 255;
   cuts[i] = Math.max(lo, Math.min(hi, +el.value));
-  setNotan({ cuts, auto: false }, true);
+  setNotan({ cuts, auto: false });
 }));
-$('n-cuts').onchange = () => setNotan({ cuts: notan.p.cuts });
 for (const b of $('n-tones').children) b.onclick = () => setNotan({ tones: +b.dataset.v, auto: true });
 $('n-auto').onclick = () => setNotan({ auto: true });
 $('n-invert').onclick = () => setNotan({ invert: !notan.p.invert });
-$('n-detail').oninput = e => setNotan({ detail: +e.target.value }, true);
-$('n-detail').onchange = e => setNotan({ detail: +e.target.value });
+$('n-simplify').oninput = e => setNotan({ simplify: +e.target.value });
 $('n-dark').oninput = e => setNotan({ dark: e.target.value });
 $('n-light').oninput = e => setNotan({ light: e.target.value });
 $('n-original').onclick = () => { notan.original = !notan.original; drawNotan(); };
 $('n-first').onclick = $('n-new').onclick = () => $('f-notan').click();
 
 async function fullNotan(sign) {
-  const p = structuredClone(notan.p), { shape } = notan, c = document.createElement('canvas');
-  if (N.isOld(p)) {
-    const src = await photoPart(notan.blob, p.crop, FULL), { width: w, height: h } = src;
-    N.paint(c, N.shapes(N.smooth(N.toGray(src, p), w, h, p), p), p);
-  } else {
-    // The very shapes on screen, drawn larger.
-    const k = Math.min(FULL / PREVIEW, FULL / Math.max(shape.w, shape.h));
-    N.paint(c, shape, p, Math.round(shape.w * k), Math.round(shape.h * k));
-  }
+  const p = structuredClone(notan.p), src = await photoPart(notan.blob, p.crop, FULL);
+  const { width: w, height: h } = src;
+  N.paint(src, N.smooth(N.toGray(src), w, h, p.simplify), w, h, p);
   await S.loadFonts();
-  S.drawSign(c.getContext('2d'), sign, c.width, c.height);
-  return toBlob(c, 'image/png');
+  S.drawSign(src.getContext('2d'), sign, w, h);
+  return toBlob(src, 'image/png');
 }
 
 pick('f-notan', ([file]) => job('Could not open that photo.', async () => {
   const blob = await importPhoto(file), old = notan.p;
-  const { tones, detail, dark, light } = old && !N.isOld(old) ? old : { tones: 2, detail: 50, dark: INKS[0][1], light: INKS[0][2] };
   await openNotan({
-    id: newId(), type: 'notan', photo: newId(), tones, cuts: [], auto: true, detail, invert: false, dark, light, crop: { ...C.WHOLE }, sign: null,
+    id: newId(), type: 'notan', photo: newId(), tones: old?.tones || 2, cuts: [], auto: true,
+    simplify: old?.simplify ?? 20, invert: false, dark: old?.dark || INKS[0][1], light: old?.light || INKS[0][2],
+    crop: { ...C.WHOLE }, sign: null,
   }, blob, true);
   save('notan');
   navigator.storage?.persist?.();
@@ -313,7 +296,7 @@ $('n-crop').onclick = () => job('Could not crop the photo.', async () => {
   if (!crop) return;
   const next = await photoPart(blob, crop, PREVIEW);
   if (p.sign) p.sign = S.reshape(p.sign, [src.width, src.height], [next.width, next.height]);
-  Object.assign(notan, { src: next, original: false });
+  Object.assign(notan, { src: next, gray: N.toGray(next), original: false });
   p.crop = crop;
   smoothNotan();
   setNotan({});
@@ -984,7 +967,7 @@ function closeNotan() {
 async function openProject({ thumb, ...p }) {
   lastThumb.set(p.id, thumb);
   if (editors[p.type].open) await editors[p.type].open(p);
-  else if (p.type === 'notan') await openNotan(p, await store.photo(p.photo));
+  else if (p.type === 'notan') await openNotan(store.clean(p), await store.photo(p.photo));
   else await openCollage(p);
 }
 

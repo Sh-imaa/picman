@@ -100,11 +100,11 @@ export function clean(p) {
   if (p.type === 'notan') {
     const tones = Math.round(num(p.tones, 2, 4, 2));
     const cuts = Array.isArray(p.cuts) ? p.cuts.map(c => num(c, 1, 255, 128)).sort((a, b) => a - b) : [];
-    const ok = cuts.length === tones - 1;
-    // Work from before the Detail slider keeps "simplify" and its old look.
-    const look = Number.isFinite(p.detail) ? { detail: num(p.detail, 0, 100, 50) } : { simplify: num(p.simplify, 0, 100, 20) };
-    return { ...base, photo: String(p.photo), tones, crop: crop(p.crop), cuts: ok ? cuts : [], auto: !ok || !!p.auto,
-      ...look, invert: !!p.invert, dark: hex(p.dark, '#111111'), light: hex(p.light, '#ffffff'), sign: cleanSign(p.sign) };
+    // Two later looks, now gone, saved "detail" and cuts made for other brightness maths.
+    const later = Number.isFinite(p.detail), ok = !later && cuts.length === tones - 1;
+    const black = later && p.dark === '#000000' && p.light === '#ffffff';
+    return { ...base, photo: String(p.photo), tones, crop: crop(p.crop), cuts: ok ? cuts : [], auto: !ok || !!p.auto, simplify: num(p.simplify, 0, 100, 20),
+      invert: !!p.invert, dark: black ? '#111111' : hex(p.dark, '#111111'), light: hex(p.light, '#ffffff'), sign: cleanSign(p.sign) };
   }
   if (p.type === 'lines') {
     return { ...base, photo: String(p.photo), detail: num(p.detail, 0, 100, 60), thick: num(p.thick, 0, 100, 45), color: hex(p.color, '#111111'), crop: crop(p.crop), sign: cleanSign(p.sign) };
